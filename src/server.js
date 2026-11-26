@@ -1,7 +1,7 @@
 // Web dashboard: tiny local HTTP server + SSE state stream, no dependencies.
 // Binds 127.0.0.1 only. The browser tab is a disposable view; the run lives here.
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -59,6 +59,17 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
   const htmlPath = join(dirname(fileURLToPath(import.meta.url)), 'web', 'index.html');
   const clients = new Set();
 
+  // UI hot reload: snapshots carry index.html's mtime; clients reload themselves
+  // when it changes (the page is re-served per request, only the backend needs restarts)
+  let uiStat = { at: 0, v: 0 };
+  const uiVersion = () => {
+    if (Date.now() - uiStat.at > 2000) {
+      try { uiStat = { at: Date.now(), v: statSync(htmlPath).mtimeMs }; } catch { uiStat.at = Date.now(); }
+    }
+    return uiStat.v;
+  };
+  const snap = () => ({ ...snapshot(state), uiVersion: uiVersion() });
+
   // accumulate a JSON body with a 1MB cap so a hostile POST can't exhaust the heap
   const readBody = (req, res, cb) => {
     let body = '';
@@ -85,7 +96,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
         'cache-control': 'no-cache',
         connection: 'keep-alive',
       });
-      res.write(`data: ${JSON.stringify(snapshot(state))}\n\n`);
+      res.write(`data: ${JSON.stringify(snap())}\n\n`);
       clients.add(res);
       req.on('close', () => clients.delete(res));
     } else if (u.pathname === '/send' && req.method === 'POST') {
@@ -203,7 +214,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
     if (timer) return; // coalesce bursts to ~10 fps
     timer = setTimeout(() => {
       timer = null;
-      const data = `data: ${JSON.stringify(snapshot(state))}\n\n`;
+      const data = `data: ${JSON.stringify(snap())}\n\n`;
       for (const c of clients) c.write(data);
     }, 100);
   };

@@ -1274,7 +1274,13 @@ function updatePin(p) {
 const grid = document.getElementById('grid');
 let lastState = null;
 
+let uiVersionSeen = null;
 function render(s) {
+  // the server stamps snapshots with index.html's mtime: a change means a newer UI exists
+  if (s.uiVersion) {
+    if (uiVersionSeen && s.uiVersion !== uiVersionSeen) return location.reload();
+    uiVersionSeen = s.uiVersion;
+  }
   lastState = s;
   const tiles = [...(s.orchestrator ? [s.orchestrator] : []), ...s.workers];
   grid.classList.toggle('none', tiles.length === 0);
