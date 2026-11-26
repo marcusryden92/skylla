@@ -214,7 +214,7 @@ if (useTui) {
     // read-only history for the ::git tile; async so a huge repo can't stall the loop.
     // \x1f separators let the client colorize hash/refs/subject without parsing git's graph art
     onGitTree: cb => execFile('git',
-      ['log', '--graph', '--all', '-n', '80', '--date=relative', '--pretty=format:%x1f%h%x1f%d%x1f%s%x1f%an, %ad'],
+      ['log', '--graph', '--all', '--color=always', '-n', '80', '--date=relative', '--pretty=format:%x1f%h%x1f%d%x1f%s%x1f%an, %ad'],
       { cwd, windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024 },
       (err, stdout, stderr) => cb(err
         ? { ok: false, text: (String(stderr ?? '').trim() || err.message).slice(0, 300) }

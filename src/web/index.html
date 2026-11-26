@@ -1355,13 +1355,33 @@ function refreshGit() {
 // catch commits made outside skylla while the tile is open; refreshGit self-throttles
 setInterval(() => { if ([...leavesOf(tree)].some(l => l.name === '::git')) refreshGit(); }, 15000);
 
+// git colors each graph lane with ANSI SGR codes (--color=always); map them to the dashboard palette
+const ANSI_COLORS = {
+  31: '#f87171', 32: '#4ade80', 33: '#facc15', 34: '#58a6ff', 35: '#d2a8ff', 36: '#56d4dd', 37: '#e6edf3',
+  91: '#ff7b72', 92: '#7ee787', 93: '#f8e16c', 94: '#79c0ff', 95: '#e2c5ff', 96: '#76e3ea', 97: '#f0f6fc',
+};
+const stripAnsi = s => s.replace(/\x1b\[[0-9;]*m/g, '');
+function ansiToHtml(s) {
+  const parts = s.split(/\x1b\[([0-9;]*)m/);
+  let html = '', color = null;
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 0) { // literal text between SGR codes
+      if (parts[i]) html += color ? `<span style="color:${color}">${esc(parts[i])}</span>` : esc(parts[i]);
+    } else {
+      const codes = parts[i].split(';').filter(Boolean).map(Number);
+      if (!codes.length || codes.includes(0)) color = null;
+      for (const c of codes) if (ANSI_COLORS[c]) color = ANSI_COLORS[c];
+    }
+  }
+  return html;
+}
 function gitLineHtml(l) {
   const parts = l.split('\x1f'); // graph art \x1f hash \x1f refs \x1f subject \x1f author+date
-  if (parts.length < 5) return `<div class="git-line git-graph">${esc(l)}</div>`;
-  const refs = parts[2].trim();
-  return `<div class="git-line"><span class="git-graph">${esc(parts[0])}</span><span class="git-hash">${esc(parts[1])}</span> `
+  if (parts.length < 5) return `<div class="git-line git-graph">${ansiToHtml(l)}</div>`;
+  const refs = stripAnsi(parts[2]).trim();
+  return `<div class="git-line"><span class="git-graph">${ansiToHtml(parts[0])}</span><span class="git-hash">${esc(stripAnsi(parts[1]))}</span> `
     + (refs ? `<span class="git-ref">${esc(refs)}</span> ` : '')
-    + `${esc(parts.slice(3, -1).join(' '))} <span class="git-meta">${esc(parts.at(-1))}</span></div>`;
+    + `${esc(stripAnsi(parts.slice(3, -1).join(' ')))} <span class="git-meta">${esc(stripAnsi(parts.at(-1)))}</span></div>`;
 }
 function renderGit(p) {
   const { el } = p;
