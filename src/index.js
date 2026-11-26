@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync, appendFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { homedir } from 'node:os';
-import { spawn, execFileSync, spawnSync } from 'node:child_process';
+import { spawn, execFile, execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Worker, COLORS } from './worker.js';
 import { App } from './ui.js';
@@ -211,6 +211,14 @@ if (useTui) {
         { detached: true, stdio: 'ignore' }).unref();
     },
     onRemote: () => startTunnel(),
+    // read-only history for the ::git tile; async so a huge repo can't stall the loop.
+    // \x1f separators let the client colorize hash/refs/subject without parsing git's graph art
+    onGitTree: cb => execFile('git',
+      ['log', '--graph', '--all', '-n', '80', '--date=relative', '--pretty=format:%x1f%h%x1f%d%x1f%s%x1f%an, %ad'],
+      { cwd, windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024 },
+      (err, stdout, stderr) => cb(err
+        ? { ok: false, text: (String(stderr ?? '').trim() || err.message).slice(0, 300) }
+        : { ok: true, log: String(stdout) })),
     onTrust: dir => ({ trusted: trustDir(dir || cwd) }),
     isTrusted: dir => isTrusted(dir || cwd),
     onListRuns: dir => {

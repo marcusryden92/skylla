@@ -440,6 +440,13 @@
   .cmdmeta { color: #c9b6f7; }
 
   /* --- start screen: shown on a blank launch, nothing runs until you pick --- */
+  /* --- read-only git history tile --- */
+  .git-line { white-space: pre; font-size: 12px; line-height: 1.5; }
+  .git-graph { color: #58a6ff; }
+  .git-hash { color: #d29922; }
+  .git-ref { color: #4ade80; }
+  .git-meta { color: var(--dim); }
+
   #launcher { flex: 1; min-height: 0; overflow-y: auto; display: flex; justify-content: center; align-items: flex-start; padding: 6vh 16px 16px; }
   #launcher[hidden] { display: none; }
   .lcard { width: min(640px, 100%); display: flex; flex-direction: column; gap: 18px; }
@@ -610,6 +617,7 @@
     <b>SKYLLA</b>
     <button id="open-folder" hidden>Open Folder</button>
     <button id="shell-btn" title="toggle the shared shell console tile">Shell</button>
+    <button id="git-btn" title="toggle a read-only git history tile">Git</button>
     <button id="resume-btn" title="resume this folder's latest run in a new window">Resume</button>
     <button id="remote-btn" title="expose this dashboard over the internet (cloudflared tunnel)">Remote</button>
     <button id="qr-btn" hidden title="scan with your phone to open the dashboard">QR</button>
@@ -1208,6 +1216,12 @@ function render(s) {
     placePanel(p, rects['::shell']);
     renderShell(p, s);
   }
+  if ([...leavesOf(tree)].some(l => l.name === '::git')) {
+    alive.add('::git');
+    const p = panelFor('::git', grid);
+    placePanel(p, rects['::git']);
+    renderGit(p);
+  }
   for (const [name, p] of panels) {
     if (!alive.has(name)) { p.el.remove(); panels.delete(name); if (maximized === name) maximized = null; }
   }
@@ -1323,6 +1337,62 @@ function renderShell(p, s) {
 document.getElementById('shell-btn').addEventListener('click', () => {
   if ([...leavesOf(tree)].some(l => l.name === '::shell')) tree = removeLeaf(tree, '::shell');
   else insertWorker({ name: '::shell', mult: 0.5 }, lastState?.workers ?? []);
+  saveLayout();
+  if (lastState) render(lastState);
+});
+
+// --- read-only git history tile (::git) ---
+let gitCache = { at: 0, text: '', fetching: false };
+function refreshGit() {
+  if (gitCache.fetching || Date.now() - gitCache.at < 5000) return;
+  gitCache.fetching = true;
+  fetch(api('/gittree')).then(r => r.json()).then(j => {
+    gitCache = { at: Date.now(), text: j.ok ? j.log : (j.text || 'git history unavailable'), fetching: false };
+    const p = panels.get('::git');
+    if (p) renderGitBody(p);
+  }).catch(() => { gitCache.fetching = false; gitCache.at = Date.now(); });
+}
+// catch commits made outside skylla while the tile is open; refreshGit self-throttles
+setInterval(() => { if ([...leavesOf(tree)].some(l => l.name === '::git')) refreshGit(); }, 15000);
+
+function gitLineHtml(l) {
+  const parts = l.split('\x1f'); // graph art \x1f hash \x1f refs \x1f subject \x1f author+date
+  if (parts.length < 5) return `<div class="git-line git-graph">${esc(l)}</div>`;
+  const refs = parts[2].trim();
+  return `<div class="git-line"><span class="git-graph">${esc(parts[0])}</span><span class="git-hash">${esc(parts[1])}</span> `
+    + (refs ? `<span class="git-ref">${esc(refs)}</span> ` : '')
+    + `${esc(parts.slice(3, -1).join(' '))} <span class="git-meta">${esc(parts.at(-1))}</span></div>`;
+}
+function renderGit(p) {
+  const { el } = p;
+  el.querySelector('.tag').textContent = 'git';
+  el.querySelector('.tag').style.background = '#6e7681';
+  el.querySelector('.meta').textContent = 'history · read-only';
+  el.querySelector('.cost').textContent = '';
+  el.querySelector('.ctxpct').textContent = '';
+  el.querySelector('.burn').textContent = '';
+  const st = el.querySelector('.status');
+  st.textContent = 'live';
+  st.className = 'status';
+  el.querySelector('.ctx > div').style.width = '0%';
+  refreshGit();
+  renderGitBody(p);
+}
+function renderGitBody(p) {
+  const body = p.body;
+  const sel = document.getSelection();
+  if (sel && !sel.isCollapsed && body.contains(sel.anchorNode)) return;
+  const html = gitCache.text
+    ? gitCache.text.split('\n').map(gitLineHtml).join('')
+    : '<div class="git-line git-meta">(loading git history…)</div>';
+  if (body.dataset.html !== html) {
+    body.innerHTML = html;
+    body.dataset.html = html; // newest commits are at the top: no scroll-to-bottom here
+  }
+}
+document.getElementById('git-btn').addEventListener('click', () => {
+  if ([...leavesOf(tree)].some(l => l.name === '::git')) tree = removeLeaf(tree, '::git');
+  else { gitCache.at = 0; insertWorker({ name: '::git', mult: 0.5 }, lastState?.workers ?? []); }
   saveLayout();
   if (lastState) render(lastState);
 });
