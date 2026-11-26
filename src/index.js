@@ -16,6 +16,14 @@ const argv = process.argv.slice(2);
 let cwd = normDir(process.cwd());
 let task = null;
 let budget = 10.0;
+// "unlimited" (also ∞, inf, none, off) means no cap: Infinity in memory, 'unlimited' on disk
+const UNLIMITED_RE = /^\s*(unlimited|∞|inf(inity)?|none|off|no ?limit)\s*$/i;
+function parseBudget(v) {
+  if (v === Infinity || (typeof v === 'string' && UNLIMITED_RE.test(v))) return Infinity;
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+const fmtBudget = n => (Number.isFinite(n) ? `${n}eq` : 'unlimited');
 let budgetFromArgs = false;
 let orchModel = 'auto';   // auto = escalation ladder; or pin with --orch-model
 const ORCH_LADDER = ['sonnet', 'opus', 'fable'];
@@ -33,7 +41,7 @@ let permMode = 'acceptEdits';
 let permModeFromArgs = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '-C') cwd = normDir(argv[++i]);
-  else if (argv[i] === '--budget') { budget = parseFloat(argv[++i]); budgetFromArgs = true; }
+  else if (argv[i] === '--budget') { budget = parseBudget(argv[++i]) ?? budget; budgetFromArgs = true; }
   else if (argv[i] === '--orch-model') orchModel = argv[++i];
   else if (argv[i] === '--recycle-at') recycleAt = parseInt(argv[++i], 10);
   else if (argv[i] === '--tui') useTui = true;
@@ -71,7 +79,7 @@ if (resumeMode) {
   }
   runDir = join(runsDir, runId);
   loadedManifest = JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8'));
-  if (!budgetFromArgs) budget = loadedManifest.budget ?? budget;
+  if (!budgetFromArgs) budget = parseBudget(loadedManifest.budget) ?? budget;
 } else {
   runId = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   runDir = join(cwd, '.skylla', 'runs', runId);
@@ -143,7 +151,7 @@ function saveManifest() {
   if (state.launcher) return; // nothing started yet: don't create an empty "run"
   bumpWeekly(totalCost());
   writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
-    runId, cwd, title: state.title ?? null, budget: state.budget, permMode, totalCost: totalCost(),
+    runId, cwd, title: state.title ?? null, budget: Number.isFinite(state.budget) ? state.budget : 'unlimited', permMode, totalCost: totalCost(),
     orchestrator: state.orchestrator && {
       sessions: state.orchestrator.sessionIds, model: state.orchestrator.model, cost: state.orchestrator.cost, effort: state.orchestrator.effort,
     },
@@ -305,12 +313,23 @@ setInterval(rerender, 1000).unref();
 // rate_limit_event (sent with every API call). The per-model weekly meters
 // (e.g. fable) only exist on the usage endpoint, which rate-limits hard, so it
 // is polled with backoff and its age is shown instead of silently going stale.
-function applyRateLimit(info) {
+// model: the session that reported it. Windows beyond five_hour/seven_day are
+// per-model meters (a fable session reports its weekly fable meter as e.g.
+// seven_day_overage_included), so they're labelled with that session's model.
+function applyRateLimit(info, model) {
   const win = info.unifiedWindows ?? {};
   const pct = w => (typeof w?.utilization === 'number' ? Math.round(w.utilization * 100) : null);
   const pu = state.planUsage ?? {};
+  const alias = Object.entries(MODEL_ALIASES).find(([, id]) => String(model ?? '').startsWith(id))?.[0];
+  let scoped = pu.scoped ?? [];
+  for (const [key, w] of Object.entries(win)) {
+    if (key === 'five_hour' || key === 'seven_day' || pct(w) == null) continue;
+    const name = alias ?? key.replace(/_/g, ' ');
+    scoped = [...scoped.filter(s => s.name !== name), { name, percent: pct(w), at: Date.now(), live: true, resetsAt: w.resetsAt ? w.resetsAt * 1000 : null }];
+  }
   state.planUsage = {
     ...pu,
+    scoped,
     session: pct(win.five_hour) ?? pu.session ?? null,
     weekly: pct(win.seven_day) ?? pu.weekly ?? null,
     sessionResetsAt: win.five_hour?.resetsAt ? win.five_hour.resetsAt * 1000 : pu.sessionResetsAt,
@@ -333,8 +352,13 @@ async function refreshPlanUsage() {
       // the live stream wins for session/week; the endpoint fills in when no session has run lately
       session: liveFresh ? pu.session : u.session,
       weekly: liveFresh ? pu.weekly : u.weekly,
-      scoped: u.scoped,
-      scopedAt: Date.now(),
+      // endpoint values per model, unless a session reported that meter live in the last 10 min
+      scoped: [
+        ...(pu.scoped ?? []).filter(s => s.live && Date.now() - s.at < 10 * 60_000),
+        ...u.scoped
+          .filter(e => !(pu.scoped ?? []).some(s => s.live && s.name === e.name && Date.now() - s.at < 10 * 60_000))
+          .map(e => ({ ...e, at: Date.now(), live: false })),
+      ],
       ...(liveFresh ? {} : { liveAt: null, endpointAt: Date.now() }),
     };
     rerender();
@@ -351,14 +375,16 @@ const git = args => execFileSync('git', args, { cwd, stdio: 'pipe', maxBuffer: 1
 
 function setBudget(n) {
   const old = state.budget;
-  state.budget = Math.max(0, Math.round(n * 100) / 100);
+  state.budget = Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : Infinity;
   state.perWorkerBudget = state.budget / 2;
   const o = state.orchestrator;
   if (o) {
     o.systemPrompt = orchSysPrompt(o.model); // caps line for the next launch
-    o.pushLine(`[skylla] budget ${old}eq -> ${state.budget}eq (spent ${totalCost().toFixed(2)}eq)`);
+    o.pushLine(`[skylla] budget ${fmtBudget(old)} -> ${fmtBudget(state.budget)} (spent ${totalCost().toFixed(2)}eq)`);
     if (state.budget > old && !state.launcher)
-      sysToOrch(`The user raised the global budget to $${state.budget} (per-worker $${state.perWorkerBudget}; spent so far $${totalCost().toFixed(2)}). Spawns are possible again - re-emit any rejected @@SPAWN that is still needed.`);
+      sysToOrch(Number.isFinite(state.budget)
+        ? `The user raised the global budget to $${state.budget} (per-worker $${state.perWorkerBudget}; spent so far $${totalCost().toFixed(2)}). Spawns are possible again - re-emit any rejected @@SPAWN that is still needed.`
+        : `The user removed the budget cap: there is no global or per-worker budget limit now (spent so far $${totalCost().toFixed(2)}). Spawns are possible again - re-emit any rejected @@SPAWN that is still needed.`);
   }
   saveManifest();
 }
@@ -426,13 +452,18 @@ function handleUserInput(text) {
     else target.respondPermission(perm[1] === 'allow');
     return rerender();
   }
-  const bm = text.match(/^\/budget(?:\s+(\+)?(\d+(?:\.\d+)?))?\s*$/);
+  const bm = text.match(/^\/budget(?:\s+(\+)?(\d+(?:\.\d+)?|\S+(?: limit)?))?\s*$/i);
   if (bm) {
     if (!bm[2]) {
-      state.orchestrator?.pushLine(`[skylla] budget ${state.budget}eq, spent ${totalCost().toFixed(2)}eq. Use /budget 30 or /budget +10`);
+      state.orchestrator?.pushLine(`[skylla] budget ${fmtBudget(state.budget)}, spent ${totalCost().toFixed(2)}eq. Use /budget 30, /budget +10 or /budget unlimited`);
       return rerender();
     }
-    setBudget(bm[1] ? state.budget + parseFloat(bm[2]) : parseFloat(bm[2]));
+    const n = parseBudget(bm[2]);
+    if (n === undefined) {
+      state.orchestrator?.pushLine(`[skylla] /budget: "${bm[2]}" is not a number. Use /budget 30, /budget +10 or /budget unlimited`);
+      return rerender();
+    }
+    setBudget(bm[1] ? state.budget + n : n);
     return rerender();
   }
   const ef = text.match(/^\/effort(?:\s+(\S+))?\s*$/);
@@ -589,7 +620,7 @@ function writeReport(summary) {
     `# skylla run report`, ``,
     `- run: ${runId}`,
     `- duration: ${mins} min`,
-    `- total: ${totalCost().toFixed(2)}eq (budget ${state.budget}eq)`,
+    `- total: ${totalCost().toFixed(2)}eq (budget ${fmtBudget(state.budget)})`,
     `- orchestrator: ${state.orchestrator?.model ?? '?'} · $${(state.orchestrator?.cost ?? 0).toFixed(2)} · ${state.orchestrator?.generation ?? 1} gen(s)`,
     ``,
     ...(summary ? [`## Summary`, summary, ``] : []),
@@ -677,7 +708,7 @@ function recordShell(w) {
 }
 
 function wireWorker(w) {
-  w.on('ratelimit', applyRateLimit);
+  w.on('ratelimit', info => applyRateLimit(info, w.model));
   w.on('update', rerender);
   recordShell(w);
   w.on('text', text => {
@@ -788,7 +819,9 @@ function cancelHandoff(w, why) {
 }
 
 const orchSysPrompt = model => ORCHESTRATOR_PROMPT
-  + `\nHard caps: max ${state.maxWorkers} workers, global budget $${state.budget}, per-worker budget $${state.perWorkerBudget}.`
+  + (Number.isFinite(state.budget)
+    ? `\nHard caps: max ${state.maxWorkers} workers, global budget $${state.budget}, per-worker budget $${state.perWorkerBudget}.`
+    : `\nHard caps: max ${state.maxWorkers} workers. The user set no budget limit (global or per-worker).`)
   + `\nYou are currently running as: ${model}. Tier judgments above refer to this.`;
 
 function buildOrchestrator(model) {
@@ -804,7 +837,7 @@ function buildOrchestrator(model) {
     disallowedTools: ['Agent', 'Task'],
   });
   o.on('update', rerender);
-  o.on('ratelimit', applyRateLimit);
+  o.on('ratelimit', info => applyRateLimit(info, o.model));
   recordShell(o);
   o.on('text', text => {
     appendFileSync(join(runDir, 'orch.log'), text + '\n---\n');
@@ -911,7 +944,7 @@ function startFromLauncher({ dir, model, effort, budget: pickBudget, action = 'n
     runId = resumeId;
     runDir = join(cwd, '.skylla', 'runs', runId);
     if (pickBudget != null) state.budget = pickBudget;
-    else if (!budgetFromArgs) state.budget = manifest.budget ?? state.budget;
+    else if (!budgetFromArgs) state.budget = parseBudget(manifest.budget) ?? state.budget;
     state.perWorkerBudget = state.budget / 2;
   } else {
     if (model) { orchModel = model; orchRung = 0; }

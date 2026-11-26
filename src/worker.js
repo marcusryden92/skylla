@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { contextLimitFor } from './pricing.js';
@@ -67,6 +67,9 @@ export class Worker extends EventEmitter {
     if (this.proc) throw new Error(`${this.name} already running`);
     const sessionId = this.sessionIds.at(-1);
     if (!sessionId) throw new Error(`${this.name} has no session to resume`);
+    // after a skylla restart the panel is empty: replay the session's saved
+    // transcript so the conversation is visible, not just what comes next
+    if (!this.lines.length) this.loadHistory(sessionId);
     this.pushLine(`--- resumed · session ${sessionId.slice(0, 8)} ---`);
     this.launch(['--resume', sessionId]);
     this.status = prompt ? 'running' : 'idle';
@@ -77,6 +80,7 @@ export class Worker extends EventEmitter {
 
   launch(sessionArgs) {
     this.generationCost = 0;
+    this.procCost = 0; // last total_cost_usd seen from this process (it's a running total)
     this.startedAt = Date.now();
     const args = [
       '-p',
@@ -217,8 +221,11 @@ export class Worker extends EventEmitter {
       this.emit('ratelimit', ev.rate_limit_info); // fresh plan usage, sent with every API call
     } else if (ev.type === 'result') {
       if (typeof ev.total_cost_usd === 'number') {
-        this.cost += ev.total_cost_usd;
-        this.generationCost += ev.total_cost_usd;
+        // total_cost_usd is cumulative for the process, not per turn: add only the delta
+        const delta = Math.max(0, ev.total_cost_usd - (this.procCost ?? 0));
+        this.procCost = ev.total_cost_usd;
+        this.cost += delta;
+        this.generationCost += delta;
       }
       this.status = ev.is_error ? 'error' : 'idle'; // idle = session alive, awaiting next turn
       this.emit('result', ev);
@@ -248,6 +255,49 @@ export class Worker extends EventEmitter {
     }) + '\n');
     this.pushLine(`[skylla] ${allow ? 'allowed' : 'denied'}: [${req.tool}]`);
     this.emit('update');
+  }
+
+  // Rebuild panel lines from Claude's transcript (~/.claude/projects/<cwd>/<id>.jsonl),
+  // in the same format the live stream produces. Only the tail is read.
+  loadHistory(sessionId) {
+    const file = join(homedir(), '.claude', 'projects', String(this.cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+    if (!existsSync(file)) return;
+    let text = '';
+    try {
+      const size = statSync(file).size;
+      const len = Math.min(size, 4 * 1024 * 1024);
+      const buf = Buffer.alloc(len);
+      const fd = openSync(file, 'r');
+      readSync(fd, buf, 0, len, size - len);
+      closeSync(fd);
+      text = buf.toString('utf8');
+      if (len < size) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line
+    } catch { return; }
+    const tools = new Map();
+    const out = [];
+    for (const line of text.split('\n')) {
+      if (!line.startsWith('{')) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      if ((e.type !== 'user' && e.type !== 'assistant') || e.isSidechain || e.isMeta) continue;
+      const content = e.message?.content;
+      // harness-internal user turns (<task-notification>, <system-reminder>, ...) aren't the user's words
+      const internal = t => /^\s*<[a-z-]+>/.test(t);
+      if (typeof content === 'string') { if (e.type === 'user' && !internal(content)) out.push(`> ${content}`); continue; }
+      for (const b of content ?? []) {
+        if (e.type === 'assistant' && b.type === 'text' && b.text) out.push(...b.text.split('\n'));
+        else if (e.type === 'assistant' && b.type === 'tool_use') {
+          out.push(`[${b.name}] ${summarizeInput(b.input, this.cwd)}`);
+          tools.set(b.id, b.name);
+        } else if (e.type === 'user' && b.type === 'text' && b.text && !internal(b.text)) out.push(`> ${b.text}`);
+        else if (e.type === 'user' && b.type === 'tool_result' && /^(Bash|PowerShell)$/.test(tools.get(b.tool_use_id) ?? '')) {
+          const r = (typeof b.content === 'string' ? b.content : (b.content ?? []).map(c => c.text ?? '').join('\n')).trim();
+          if (r) out.push(`⇠ ${r.split('\n').slice(0, 2).join(' · ').slice(0, 160)}`);
+        }
+      }
+    }
+    if (!out.length) return;
+    this.pushLine(`--- history · session ${sessionId.slice(0, 8)} ---`);
+    for (const l of out.slice(-190)) this.pushLine(l);
   }
 
   // Effort is a launch flag, so changing it reopens the same session with

@@ -430,6 +430,11 @@
     border-radius: 999px;
   }
   .cmdargs { color: var(--dim); }
+  /* long directives start collapsed to one summary line; the chevron expands them */
+  .line.cmd.long { display: flex; align-items: flex-start; gap: 6px; }
+  .line.cmd.long .cmdbody { min-width: 0; flex: 1; }
+  .line.cmd.collapsed .cmdbody { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmdmeta { color: #c9b6f7; }
 
   /* --- start screen: shown on a blank launch, nothing runs until you pick --- */
   #launcher { flex: 1; min-height: 0; overflow-y: auto; display: flex; justify-content: center; align-items: flex-start; padding: 6vh 16px 16px; }
@@ -645,7 +650,7 @@
         </div>
         <div class="lbudget">
           <label for="l-budget">budget</label>
-          <input id="l-budget" type="number" min="0" step="5">
+          <input id="l-budget" type="text" inputmode="decimal" placeholder="10 or unlimited" title="a number, or &quot;unlimited&quot; for no cap">
           <span>eq · per worker <span id="l-budget-pw"></span>eq</span>
         </div>
         <div class="lhint">Or type your first task below and press Enter. The budget also applies when resuming, if you change it.</div>
@@ -732,7 +737,7 @@
     <span id="s-plan-wrap" hidden>plan <b id="s-plan"></b></span>
     <span>burn <b id="s-burn">0.00</b>/min</span>
     <span>workers <b id="s-workers">0/0</b></span>
-    <span id="s-cap-wrap" title="run budget cap: click to change (or /budget 30, /budget +10)" style="cursor:pointer">cap <b id="s-cap">0</b>eq</span>
+    <span id="s-cap-wrap" title="run budget cap: click to change (or /budget 30, /budget +10, /budget unlimited)" style="cursor:pointer">cap <b id="s-cap">0</b>eq</span>
     <span id="flag-budget">!! NEAR BUDGET !!</span>
     <span id="flag-done">DONE</span>
     <span id="flag-offline">DISCONNECTED</span>
@@ -765,9 +770,32 @@ function md(s) {
     .replace(/^[-*]\s+/, '• ');
 }
 
+// @@DIRECTIVE line. Long ones (spawn prompts, plans) start collapsed to a summary:
+// name · model · first words of the prompt/summary, with a chevron to expand.
+// Uses the same toggle set as long user messages; for directives membership = expanded.
+function cmdHtml(kind, args) {
+  const tag = '<span class="cmdname">@@' + kind + '</span> ';
+  if (args.length <= 160) return '<div class="line cmd">' + tag + '<span class="cmdargs">' + esc(args) + '</span></div>';
+  const k = 'c' + args.length + '_' + args.slice(0, 40).replace(/[^a-zA-Z0-9]/g, '');
+  const open = collapsedMsgs.has(k);
+  let body;
+  if (open) body = '<span class="cmdargs">' + esc(args) + '</span>';
+  else {
+    let j = null;
+    try { j = JSON.parse(args); } catch { /* not JSON: summarize the raw text */ }
+    const who = j ? [j.name, j.model].filter(Boolean).join(' · ') : '';
+    const what = j ? (j.prompt ?? j.summary ?? j.reason ?? '') : args;
+    const extra = j?.workers?.length ? j.workers.length + ' worker' + (j.workers.length === 1 ? '' : 's') + ' · ' : '';
+    body = (who ? '<span class="cmdmeta">' + esc(who) + '</span> · ' : '') + '<span class="cmdargs">' + esc(extra + String(what).replace(/\s+/g, ' ')) + '</span>';
+  }
+  return '<div class="line cmd long' + (open ? '' : ' collapsed') + '">'
+    + '<button class="msgtoggle" data-k="' + k + '" title="' + (open ? 'collapse' : 'expand') + '">' + (open ? '▾' : '▸') + '</button>'
+    + '<span class="cmdbody">' + tag + body + '</span></div>';
+}
+
 function lineHtml(l) {
-  const d = l.match(/^@@(SPAWN|SEND|KILL|DONE|ESCALATE|PLAN)\s*([\s\S]*)$/);
-  if (d) return `<div class="line cmd"><span class="cmdname">@@${d[1]}</span> <span class="cmdargs">${esc(d[2])}</span></div>`;
+  const d = l.match(/^@@(SPAWN|SEND|KILL|DONE|ESCALATE|HANDOFF|PLAN)\s*([\s\S]*)$/);
+  if (d) return cmdHtml(d[1], d[2]);
   if (l.startsWith('> ')) {
     const body = l.slice(2);
     const chunky = body.length > 240 || body.includes('\n');
@@ -1172,8 +1200,8 @@ function render(s) {
   document.getElementById('s-week').textContent = (s.weekUsd ?? 0).toFixed(2);
   document.getElementById('s-burn').textContent = totalBurn.toFixed(2);
   document.getElementById('s-workers').textContent = `${running}/${s.workers.length}`;
-  document.getElementById('s-cap').textContent = s.budget.toFixed(0);
-  document.getElementById('flag-budget').style.display = totalCost > s.budget * 0.8 ? '' : 'none';
+  document.getElementById('s-cap').textContent = s.budget == null ? '∞' : s.budget.toFixed(0);
+  document.getElementById('flag-budget').style.display = s.budget != null && totalCost > s.budget * 0.8 ? '' : 'none';
   document.getElementById('flag-done').style.display = s.done ? '' : 'none';
   document.getElementById('cwd').textContent = s.cwd ?? '';
   if (s.cwd && s.cwd !== trustCheckedCwd) { trustCheckedCwd = s.cwd; ensureTrust(s.cwd); }
@@ -1214,8 +1242,8 @@ function renderPlanUsage(pu) {
   if (pu.session != null) main.push('session ' + pu.session + '%');
   if (pu.weekly != null) main.push('week ' + pu.weekly + '%');
   const parts = main.length ? [main.join(' · ') + mins(mainAt)] : [];
-  const scoped = (pu.scoped ?? []).map(sc => sc.name + ' ' + sc.percent + '%');
-  if (scoped.length) parts.push(scoped.join(' · ') + mins(pu.scopedAt));
+  // each per-model meter carries its own age: live ones refresh with that model's requests
+  for (const sc of pu.scoped ?? []) parts.push(sc.name + ' ' + sc.percent + '%' + mins(sc.at ?? pu.scopedAt));
   el.textContent = parts.join(' · ');
   const worst = Math.max(pu.session ?? 0, pu.weekly ?? 0, ...(pu.scoped ?? []).map(x => x.percent));
   el.style.color = pu.status === 'rejected' || worst >= 90 ? '#f87171' : pu.status === 'allowed_warning' || worst >= 70 ? '#facc15' : '';
@@ -1225,18 +1253,18 @@ function renderPlanUsage(pu) {
     mainAt ? 'session/week updated ' + ago(mainAt) + (pu.liveAt ? ' (live, from your sessions)' : ' (usage endpoint)') : null,
     pu.sessionResetsAt ? 'session resets ' + t(pu.sessionResetsAt) : null,
     pu.weeklyResetsAt ? 'week resets ' + t(pu.weeklyResetsAt) : null,
-    pu.scopedAt ? 'per-model meters updated ' + ago(pu.scopedAt) : null,
+    ...(pu.scoped ?? []).map(sc => sc.name + ' updated ' + ago(sc.at ?? pu.scopedAt) + (sc.live ? ' (live, from a ' + sc.name + ' session)' : ' (usage endpoint)') + (sc.resetsAt ? ', resets ' + t(sc.resetsAt) : '')),
   ].filter(Boolean).join('\n');
 }
 
 // click the cap to raise/lower the run budget
 document.getElementById('s-cap-wrap').addEventListener('click', () => {
-  const cur = lastState?.budget ?? 0;
-  const v = prompt('Run budget cap (eq). Spent so far: ' + (document.getElementById('s-run')?.textContent ?? '?') + 'eq', String(cur));
+  const cur = lastState ? (lastState.budget ?? 'unlimited') : 0;
+  const v = prompt('Run budget cap (eq), or "unlimited". Spent so far: ' + (document.getElementById('s-run')?.textContent ?? '?') + 'eq', String(cur));
   if (v == null) return;
-  const n = parseFloat(v);
-  if (!(n >= 0)) return alert('Not a number: ' + v);
-  fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: '/budget ' + n }) });
+  const n = parseLauncherBudget(v);
+  if (n == null) return alert('Not a number: ' + v);
+  fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: '/budget ' + (n === 'unlimited' ? 'unlimited' : n) }) });
 });
 
 // shared shell console tile
@@ -1479,7 +1507,7 @@ async function loadLauncherRuns() {
 async function launch(opts) {
   try {
     const b = launcherBudget();
-    if (b === undefined) return alert('Budget must be a number of 0 or more.');
+    if (b === undefined) return alert('Budget must be a number of 0 or more, or "unlimited".');
     // new run: always send the cap; resume: only when the user changed it (else the run keeps its own)
     const budget = opts.action === 'resume' && !budgetTouched ? null : b;
     const r = await (await fetch(api('/start'), { method: 'POST', body: JSON.stringify({ dir: launcherDir, model: launcherModel, effort: launcherEffort, budget, ...opts }) })).json();
@@ -1502,15 +1530,21 @@ if (window.skylla) {
 // budget field: remembered across launches; prefilled from --budget / default otherwise
 const budgetInput = document.getElementById('l-budget');
 let budgetTouched = false;
+// a number >= 0, or the string 'unlimited' (also ∞/inf/none/off); null when invalid
+function parseLauncherBudget(v) {
+  v = String(v).trim();
+  if (/^(unlimited|∞|inf(inity)?|none|off|no ?limit)$/i.test(v)) return 'unlimited';
+  if (!/^\d+(\.\d+)?$/.test(v)) return null;
+  return parseFloat(v);
+}
 function launcherBudget() {
   const v = budgetInput.value.trim();
   if (v === '') return null;
-  const n = parseFloat(v);
-  return n >= 0 ? n : undefined;
+  return parseLauncherBudget(v) ?? undefined;
 }
 function updateBudgetHint() {
   const n = launcherBudget();
-  document.getElementById('l-budget-pw').textContent = n == null || n === undefined ? '?' : String(Math.round(n / 2 * 100) / 100);
+  document.getElementById('l-budget-pw').textContent = n == null ? '?' : n === 'unlimited' ? '∞ ' : String(Math.round(n / 2 * 100) / 100);
 }
 budgetInput.addEventListener('input', () => {
   budgetTouched = true;
@@ -1528,7 +1562,8 @@ function renderLauncher(s) {
     launcherDir = launcherDir ?? s.cwd;
     let saved = null;
     try { saved = localStorage.getItem('skylla.launcherBudget'); } catch { /* no storage */ }
-    budgetInput.value = s.budgetFromArgs ? String(s.budget) : (saved || String(s.budget ?? 10));
+    const cur = s.budget == null ? 'unlimited' : String(s.budget);
+    budgetInput.value = s.budgetFromArgs ? cur : (saved || cur);
     budgetTouched = false;
     updateBudgetHint();
     setLauncherModel(launcherModel);
@@ -1729,7 +1764,7 @@ function notifyTransitions(s, totalCost) {
   const fire = (t, b) => { if (!document.hasFocus()) try { new Notification(t, { body: b }); } catch { /* no perms */ } };
   if (s.done && !prevNote.done) fire('skylla: run complete', `total ${totalCost.toFixed(2)}eq`);
   prevNote.done = s.done;
-  const nearBudget = totalCost > s.budget * 0.8;
+  const nearBudget = s.budget != null && totalCost > s.budget * 0.8;
   if (nearBudget && !prevNote.budget) fire('skylla: near budget', `${totalCost.toFixed(2)} of ${s.budget}eq`);
   prevNote.budget = nearBudget;
   if (s.pendingPlan && !s.planApproved && prevNote.plan !== JSON.stringify(s.pendingPlan)) {

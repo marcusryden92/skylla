@@ -38,7 +38,7 @@ function snapshot(state) {
   return {
     orchestrator: serializeWorker(state.orchestrator),
     workers: state.workers.map(serializeWorker),
-    budget: state.budget,
+    budget: Number.isFinite(state.budget) ? state.budget : null, // null = unlimited
     weekUsd: state.weekUsd,
     done: state.done,
     maxWorkers: state.maxWorkers,
@@ -143,7 +143,8 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
             runId: runId ? String(runId) : null,
             task: task ? String(task) : null,
             effort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : null,
-            budget: Number.isFinite(+budget) && +budget >= 0 && budget !== null && budget !== '' ? +budget : null,
+            budget: budget === 'unlimited' ? Infinity
+              : Number.isFinite(+budget) && +budget >= 0 && budget !== null && budget !== '' ? +budget : null,
           }) ?? { ok: false, text: 'unavailable' };
         } catch (e) { out = { ok: false, text: String(e.message ?? e) }; }
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));

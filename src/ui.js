@@ -138,7 +138,7 @@ export function App({ state, onSubmit }) {
     ),
     h(Box, { paddingLeft: 1 },
       h(Text, { bold: true, inverse: true },
-        ` SKYLLA  run ${totalCost.toFixed(2)}eq  week ${(state.weekUsd ?? 0).toFixed(2)}eq  burn ${totalBurn.toFixed(2)}/min  workers ${running}/${n}  cap ${state.budget.toFixed(0)}eq `,
+        ` SKYLLA  run ${totalCost.toFixed(2)}eq  week ${(state.weekUsd ?? 0).toFixed(2)}eq  burn ${totalBurn.toFixed(2)}/min  workers ${running}/${n}  cap ${Number.isFinite(state.budget) ? state.budget.toFixed(0) + 'eq' : '∞'} `,
         totalCost > state.budget * 0.8 ? ' !! NEAR BUDGET !! ' : '',
         state.done ? ' DONE ' : ''
       )
