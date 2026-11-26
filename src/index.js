@@ -925,7 +925,7 @@ function buildOrchestrator(model) {
 //   action 'new'    -> fresh run, orchestrator on `model` (haiku|sonnet|opus|fable|auto), optional first task
 //   action 'resume' -> run `runId` in that folder, or its latest when omitted
 // budget: cap for this run; on resume it only overrides the saved one when given
-function startFromLauncher({ dir, model, effort, budget: pickBudget, action = 'new', runId: pickRun, task: firstTask } = {}) {
+function startFromLauncher({ dir, model, effort, mode, budget: pickBudget, action = 'new', runId: pickRun, task: firstTask } = {}) {
   const nextCwd = normDir(dir || cwd);
   let manifest = null, resumeId = null;
   if (action === 'resume') {
@@ -950,6 +950,7 @@ function startFromLauncher({ dir, model, effort, budget: pickBudget, action = 'n
   state.cwd = cwd;
   state.layout = null;
   try { state.layout = JSON.parse(readFileSync(layoutFile(), 'utf8')); } catch { /* none yet */ }
+  if (mode) permMode = state.permMode = mode; // explicit start-screen pick; set before sessions launch
 
   if (manifest) {
     runId = resumeId;
@@ -968,7 +969,7 @@ function startFromLauncher({ dir, model, effort, budget: pickBudget, action = 'n
   writeGuards();
   state.launcher = false;
   if (manifest) {
-    resumeRun(manifest);
+    resumeRun(manifest, { keepMode: !!mode });
   } else {
     lastTotalForWeekly = 0; // new run starts from zero spend
     task = firstTask?.trim() || null;
@@ -985,9 +986,9 @@ function startOrchestrator(effort) {
   o.start(task ?? 'No initial task given. Greet the user briefly and wait for instructions.');
 }
 
-function resumeRun(m) {
+function resumeRun(m, { keepMode = false } = {}) {
   state.title = m.title ?? null;
-  if (!permModeFromArgs && m.permMode) permMode = state.permMode = m.permMode;
+  if (!permModeFromArgs && !keepMode && m.permMode) permMode = state.permMode = m.permMode;
   // restore the auto-ladder rung from the model the orchestrator had reached
   if (orchModel === 'auto' && m.orchestrator?.model) {
     const alias = Object.entries(MODEL_ALIASES).find(([, id]) => m.orchestrator.model.startsWith(id))?.[0];

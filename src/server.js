@@ -140,7 +140,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       readBody(req, res, body => {
         let out = { ok: false, text: 'bad request' };
         try {
-          const { dir, model, action, runId, task, effort, budget } = JSON.parse(body);
+          const { dir, model, action, runId, task, effort, budget, mode } = JSON.parse(body);
           out = onStart?.({
             dir: dir ? String(dir) : null,
             model: ['haiku', 'sonnet', 'opus', 'fable', 'auto'].includes(model) ? model : null,
@@ -148,6 +148,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
             runId: runId ? String(runId) : null,
             task: task ? String(task) : null,
             effort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : null,
+            mode: ['manual', 'acceptEdits', 'auto', 'bypassPermissions'].includes(mode) ? mode : null,
             budget: budget === 'unlimited' ? Infinity
               : Number.isFinite(+budget) && +budget >= 0 && budget !== null && budget !== '' ? +budget : null,
           }) ?? { ok: false, text: 'unavailable' };
