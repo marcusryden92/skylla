@@ -1113,6 +1113,8 @@ function renderWorker(p, w) {
   const sel = document.getSelection();
   if (sel && !sel.isCollapsed && body.contains(sel.anchorNode)) return;
 
+  // first fill (fresh page or resumed run replaying history) always lands at the bottom
+  const first = body.dataset.html === undefined;
   const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
   // stateful line render: fenced ``` blocks get code styling
   let fence = false;
@@ -1126,7 +1128,7 @@ function renderWorker(p, w) {
   if (body.dataset.html !== html) {
     body.innerHTML = html;
     body.dataset.html = html;
-    if (nearBottom) body.scrollTop = body.scrollHeight;
+    if (first || nearBottom) body.scrollTop = body.scrollHeight;
   }
   updatePin(p);
 }
@@ -1176,14 +1178,14 @@ function render(s) {
     alive.add(w.name);
     const p = panelFor(w.name, grid);
     if (w.name === 'orch') p.el.classList.add('orchp');
+    placePanel(p, rects[w.name]); // size before render: scroll math needs real geometry
     renderWorker(p, w);
-    placePanel(p, rects[w.name]);
   }
   if ([...leavesOf(tree)].some(l => l.name === '::shell')) {
     alive.add('::shell');
     const p = panelFor('::shell', grid);
-    renderShell(p, s);
     placePanel(p, rects['::shell']);
+    renderShell(p, s);
   }
   for (const [name, p] of panels) {
     if (!alive.has(name)) { p.el.remove(); panels.delete(name); if (maximized === name) maximized = null; }
@@ -1284,6 +1286,7 @@ function renderShell(p, s) {
 
   const sel = document.getSelection();
   if (sel && !sel.isCollapsed && body.contains(sel.anchorNode)) return;
+  const first = body.dataset.html === undefined;
   const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
   const html = (s.shellLog ?? []).map(e =>
     `<div class="sh-cmd"><span class="tag" style="background:${COLOR[e.color] ?? '#8b949e'}">${esc(e.w)}</span> <span class="dollar">$</span> ${esc(e.cmd)}</div>`
@@ -1292,7 +1295,7 @@ function renderShell(p, s) {
   if (body.dataset.html !== html) {
     body.innerHTML = html;
     body.dataset.html = html;
-    if (nearBottom) body.scrollTop = body.scrollHeight;
+    if (first || nearBottom) body.scrollTop = body.scrollHeight;
   }
 }
 
