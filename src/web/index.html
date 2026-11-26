@@ -1146,7 +1146,11 @@ function panelFor(name, container, big) {
     }
 
     p = { el, body: el.querySelector('.body'), pin: el.querySelector('.pin') };
-    p.body.addEventListener('scroll', () => updatePin(p));
+    p.body.addEventListener('scroll', () => {
+      updatePin(p);
+      // reaching the top of the broadcast tail pulls the session's deep buffer once
+      if (!name.startsWith('::') && p.body.scrollTop < 40) loadDeepLines(p, name);
+    });
     p.pin.addEventListener('click', () => p.pinTarget?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
     // +/- toggle on chunky user messages
     p.body.addEventListener('click', e => {
@@ -1158,6 +1162,30 @@ function panelFor(name, container, big) {
     panels.set(name, p);
   }
   return p;
+}
+
+// Deep scrollback: snapshots carry only a tail of each session's lines; the full
+// server-side buffer is fetched once when the user scrolls a tile to the top.
+function loadDeepLines(p, name) {
+  if (p.deep || p.deepFetching) return;
+  p.deepFetching = true;
+  fetch(api('/lines?name=' + encodeURIComponent(name))).then(r => r.json()).then(j => {
+    p.deepFetching = false;
+    if (!j.ok) return;
+    p.deep = j.lines;
+    const keep = p.body.scrollHeight - p.body.scrollTop; // hold the viewport steady across the prepend
+    if (lastState) render(lastState);
+    p.body.scrollTop = p.body.scrollHeight - keep;
+  }).catch(() => { p.deepFetching = false; });
+}
+// splice the fetched buffer onto the live tail: find where the tail starts inside it
+function mergeDeep(deep, cur) {
+  if (!deep?.length || !cur.length) return cur;
+  for (let i = deep.length - 1; i >= 0; i--) {
+    if (deep[i] === cur[0] && deep[i + 1] === cur[1] && deep[i + 2] === cur[2])
+      return deep.slice(0, i).concat(cur);
+  }
+  return cur; // live tail has rolled past the fetched window; show the tail alone
 }
 
 function renderWorker(p, w) {
@@ -1197,7 +1225,7 @@ function renderWorker(p, w) {
   // stateful line render: fenced ``` blocks get code styling
   let fence = false;
   const parts = [];
-  for (const l of w.lines) {
+  for (const l of mergeDeep(p.deep, w.lines)) {
     if (/^\s*```/.test(l)) {
       // a line with a matched pair (```sql ...```) opens and closes on the spot: no toggle,
       // so one inline fence can't swallow the rest of the conversation as a code block

@@ -211,6 +211,10 @@ if (useTui) {
         { detached: true, stdio: 'ignore' }).unref();
     },
     onRemote: () => startTunnel(),
+    onLines: name => {
+      const w = name === 'orch' ? state.orchestrator : state.workers.find(x => x.name === name);
+      return w ? { ok: true, lines: w.lines } : { ok: false, lines: [] };
+    },
     // read-only history for the ::git tile; async so a huge repo can't stall the loop.
     // \x1f separators let the client colorize hash/refs/subject without parsing git's graph art
     onGitTree: cb => execFile('git',

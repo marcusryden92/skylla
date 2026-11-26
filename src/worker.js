@@ -247,7 +247,9 @@ export class Worker extends EventEmitter {
 
   pushLine(line) {
     this.lines.push(line);
-    if (this.lines.length > 1500) this.lines.splice(0, this.lines.length - 1500);
+    // deep buffer: snapshots only broadcast a small tail; the rest is served
+    // on demand (/lines) when the user scrolls a tile to the top
+    if (this.lines.length > 5000) this.lines.splice(0, this.lines.length - 5000);
   }
 
   // Answer the oldest pending can_use_tool prompt (wire shape verified against cli.js).

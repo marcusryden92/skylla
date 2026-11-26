@@ -26,7 +26,7 @@ function serializeWorker(w) {
     perm: w.permRequests?.[0]
       ? { tool: w.permRequests[0].tool, detail: JSON.stringify(w.permRequests[0].input ?? {}).slice(0, 160), more: w.permRequests.length - 1 }
       : null,
-    lines: w.lines.slice(-600),
+    lines: w.lines.slice(-300), // broadcast tail only; deep history comes from /lines on demand
     label: resolvePricing(w.model)?.label ?? w.model ?? '?',
     mult: multiplier(w.model),
     mode: w.effectiveMode ?? null,
@@ -55,7 +55,7 @@ function snapshot(state) {
   };
 }
 
-export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, host = '127.0.0.1', port = 0, token = null }) {
+export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, host = '127.0.0.1', port = 0, token = null }) {
   const htmlPath = join(dirname(fileURLToPath(import.meta.url)), 'web', 'index.html');
   const clients = new Set();
 
@@ -123,6 +123,10 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
     } else if (u.pathname === '/icon.png') {
       res.writeHead(200, { 'content-type': 'image/png' })
         .end(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'icon.png')));
+    } else if (u.pathname === '/lines' && req.method === 'GET') {
+      // a session's full line buffer, for scrollback past the broadcast tail
+      const out = onLines?.(u.searchParams.get('name') ?? '') ?? { ok: false, lines: [] };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } else if (u.pathname === '/gittree' && req.method === 'GET') {
       // read-only history for the dashboard's git tile
       const send = out => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out ?? { ok: false, text: 'unavailable' }));
