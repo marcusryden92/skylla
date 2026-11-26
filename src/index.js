@@ -670,11 +670,11 @@ function spawnWorker({ name, model, prompt, worktree }) {
   if (totalCost() >= state.budget)
     return sysToOrch(`SPAWN rejected: global budget $${state.budget} exhausted.`);
 
+  // advisory only: the orchestrator weighs the meters and decides; the harness
+  // doesn't silently override its model choice (the human can still /model)
   const governed = governedModel(model);
-  if (governed !== model) {
-    sysToOrch(`governor: plan usage is high, ${name} downgraded ${model} -> ${governed}.`);
-    model = governed;
-  }
+  if (governed !== model)
+    sysToOrch(`governor advisory: plan usage is high - ${governed} would be a cheaper fit than ${model}. Proceeding with ${model} for ${name} as requested; weigh this for future spawns.`);
 
   let workCwd = cwd;
   if (worktree) {

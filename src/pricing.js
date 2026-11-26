@@ -16,7 +16,10 @@ export const BASELINE = 'claude-sonnet-5-5'; // multiplier shown relative to son
 
 export function resolvePricing(model) {
   if (!model) return null;
-  const key = Object.keys(PRICING).find(k => model.startsWith(k) || k.startsWith(model));
+  // longest key first, prefix matches before reverse matches: 'claude-fable-5'
+  // must hit its own entry, not 'claude-fable-5-2' (and vice versa)
+  const keys = Object.keys(PRICING).sort((a, b) => b.length - a.length);
+  const key = keys.find(k => model.startsWith(k)) ?? keys.find(k => k.startsWith(model));
   return key ? { key, ...PRICING[key] } : null;
 }
 
