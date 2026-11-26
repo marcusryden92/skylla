@@ -333,7 +333,9 @@ function applyRateLimit(info, model) {
   const win = info.unifiedWindows ?? {};
   const pct = w => (typeof w?.utilization === 'number' ? Math.round(w.utilization * 100) : null);
   const pu = state.planUsage ?? {};
-  const alias = Object.entries(MODEL_ALIASES).find(([, id]) => String(model ?? '').startsWith(id))?.[0];
+  // pricing table knows both model generations; MODEL_ALIASES only the current one,
+  // which left sessions on older IDs unlabeled (raw "seven day overage included" in the bar)
+  const alias = resolvePricingLabel(String(model ?? ''));
   let scoped = pu.scoped ?? [];
   for (const [key, w] of Object.entries(win)) {
     if (key === 'five_hour' || key === 'seven_day' || pct(w) == null) continue;
