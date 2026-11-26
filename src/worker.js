@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { writeFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { writeFileSync, readFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import net from 'node:net';
 import { tmpdir, homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -9,6 +11,10 @@ import { contextLimitFor } from './pricing.js';
 import { resolveClaudeCommand } from './claude-bin.js';
 
 const CLAUDE = resolveClaudeCommand();
+const HOST_JS = fileURLToPath(new URL('./host.js', import.meta.url));
+
+const pidAlive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const readMeta = file => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 
 // Panel colors cycle; a worker keeps its color across recycles (continuity).
 export const COLORS = ['cyan', 'green', 'yellow', 'magenta', 'blue', 'red'];
@@ -16,8 +22,12 @@ export const COLORS = ['cyan', 'green', 'yellow', 'magenta', 'blue', 'red'];
 let nextWorkerNum = 1;
 
 export class Worker extends EventEmitter {
-  constructor({ name, model, cwd, color, systemPrompt, permissionMode, settingsFile, disallowedTools }) {
+  constructor({ name, model, cwd, color, systemPrompt, permissionMode, settingsFile, disallowedTools, direct, hostsDir }) {
     super();
+    // direct: claude is our child (dies with skylla). Otherwise a detached
+    // host.js owns it and we talk over a named pipe, so it survives restarts.
+    this.direct = !!direct;
+    this.hostsDir = hostsDir ?? join(tmpdir(), 'skylla-hosts');
     this.disallowedTools = disallowedTools ?? []; // e.g. the orchestrator: no built-in subagents
     this.permissionMode = permissionMode ?? 'acceptEdits'; // requested mode
     this.effectiveMode = null;  // what the CLI actually runs (auto can be refused per model)
@@ -37,7 +47,8 @@ export class Worker extends EventEmitter {
     this.startedAt = null;
     this.lines = [];            // rendered output tail
     this.recyclePending = false;
-    this.proc = null;
+    this.proc = null;           // ChildProcess (direct) or host-session handle (hosted)
+    this.link = null;           // hosted: { pipe, metaFile, sock, outq, hostPid, claudePid }
     this.buf = '';
     this.decoder = new StringDecoder('utf8');
   }
@@ -83,6 +94,7 @@ export class Worker extends EventEmitter {
   launch(sessionArgs) {
     this.generationCost = 0;
     this.procCost = 0; // last total_cost_usd seen from this process (it's a running total)
+    this.procCostUnknown = false;
     this.startedAt = Date.now();
     const args = [
       '-p',
@@ -103,6 +115,7 @@ export class Worker extends EventEmitter {
 
     const env = { ...process.env };
     delete env.CLAUDECODE; // allow spawning workers even when skylla itself was started from inside a Claude Code session
+    if (!this.direct) return this.launchHosted(args, env);
     if (CLAUDE) {
       // direct spawn: argv is passed exactly, multi-line prompts included
       if (this.systemPrompt) args.push('--append-system-prompt', this.systemPrompt);
@@ -141,6 +154,142 @@ export class Worker extends EventEmitter {
     this.emit('update');
   }
 
+  // Hosted launch: same args, but a detached host.js spawns claude and serves it on a pipe.
+  launchHosted(args, env) {
+    let bin = 'claude';
+    if (CLAUDE) {
+      if (this.systemPrompt) args.push('--append-system-prompt', this.systemPrompt);
+      bin = CLAUDE.cmd;
+      args = [...CLAUDE.pre, ...args];
+    } else if (this.systemPrompt) {
+      // host falls back to a cmd.exe spawn: multi-line args must go via a file
+      const dir = join(tmpdir(), 'skylla-prompts');
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `${this.name}-${process.pid}.md`);
+      writeFileSync(file, this.systemPrompt);
+      args.push('--append-system-prompt-file', file);
+    }
+    mkdirSync(this.hostsDir, { recursive: true });
+    const cfgFile = join(this.hostsDir, `${this.name}.json`);
+    const metaFile = join(this.hostsDir, `${this.name}.meta.json`);
+    const pipe = '\\\\.\\pipe\\skylla-' + process.pid + '-' + this.name + '-' + Date.now();
+    writeFileSync(cfgFile, JSON.stringify({ pipe, meta: metaFile, cwd: this.cwd, args, name: this.name, bin }));
+    spawn(process.execPath, [HOST_JS, cfgFile], { detached: true, stdio: 'ignore', windowsHide: true, env }).unref();
+    this.openLink({ pipe, metaFile });
+    this.effectiveMode = 'acceptEdits';
+    if (this.permissionMode !== 'acceptEdits') this.setPermissionMode(this.permissionMode);
+    this.emit('update');
+  }
+
+  // Reattach to a host that survived a skylla restart (meta = its <name>.meta.json).
+  attach(meta) {
+    if (this.proc) throw new Error(`${this.name} already running`);
+    const sessionId = this.sessionIds.at(-1);
+    if (!this.lines.length && sessionId) this.loadHistory(sessionId);
+    this.pushLine(`--- reattached · session ${String(sessionId ?? '?').slice(0, 8)} (still running) ---`);
+    this.generationCost = 0;
+    this.procCost = 0;
+    this.procCostUnknown = true; // the process's running total includes spend already counted
+    this.startedAt = meta.startedAt ?? Date.now();
+    this.effectiveMode = this.permissionMode;
+    this.status = 'idle';
+    this.openLink({ pipe: meta.pipe, metaFile: join(this.hostsDir, `${this.name}.meta.json`), hostPid: meta.pid, claudePid: meta.claudePid });
+    this.flushPending();
+    this.emit('update');
+  }
+
+  openLink(l) {
+    const link = { ...l, sock: null, outq: [], backoff: 500 };
+    this.link = link;
+    this.proc = { hosted: true, kill: () => this.killHost(link) };
+    this.connectLink(link, Date.now() + 5000);
+  }
+
+  // Connect to the host's pipe, retrying every 150ms until `until` (the pipe appears once the host is up).
+  connectLink(link, until) {
+    if (this.link !== link) return;
+    const sock = net.connect(link.pipe);
+    let up = false;
+    sock.on('error', () => {
+      if (up || this.link !== link) return;
+      if (Date.now() < until) setTimeout(() => this.connectLink(link, until), 150);
+      else this.linkLost(link);
+    });
+    sock.on('connect', () => {
+      up = true;
+      if (this.link !== link) { sock.destroy(); return; }
+      link.sock = sock;
+      link.backoff = 500;
+      link.lostNoted = false;
+      link.decoder = new StringDecoder('utf8');
+      link.buf = '';
+      for (const line of link.outq.splice(0)) sock.write(line);
+      sock.on('data', d => this.onHostData(link, d));
+      sock.on('close', () => { if (this.link === link && link.sock === sock) this.linkLost(link); });
+    });
+  }
+
+  onHostData(link, chunk) {
+    link.buf += link.decoder.write(chunk);
+    let idx;
+    while ((idx = link.buf.indexOf('\n')) >= 0) {
+      const line = link.buf.slice(0, idx).trim();
+      link.buf = link.buf.slice(idx + 1);
+      if (!line || this.link !== link) continue;
+      let m; try { m = JSON.parse(line); } catch { continue; }
+      if (m.t === 'o') this.onData(Buffer.from(m.d, 'base64'));
+      else if (m.t === 'e') { this.pushLine(String(Buffer.from(m.d, 'base64')).trim()); }
+      else if (m.t === 'gap') this.pushLine('[skylla] output gap: host buffer overflowed while detached');
+      else if (m.t === 'x') this.hostExit(link, m.code);
+    }
+  }
+
+  // Pipe dropped (or never came up) without an exit envelope: host alive -> reconnect, dead -> abrupt exit.
+  linkLost(link) {
+    if (this.link !== link) return;
+    link.sock = null;
+    const meta = readMeta(link.metaFile);
+    if (meta && meta.pipe === link.pipe && pidAlive(meta.pid)) {
+      link.hostPid = meta.pid; link.claudePid = meta.claudePid;
+      if (!link.lostNoted) { link.lostNoted = true; this.pushLine('[skylla] host link lost - reconnecting'); this.emit('update'); }
+      link.backoff = Math.min(link.backoff * 2, 10_000);
+      setTimeout(() => this.connectLink(link, 0), link.backoff);
+    } else {
+      this.hostExit(link, null);
+    }
+  }
+
+  // Same as the direct proc 'close' handler.
+  hostExit(link, code) {
+    if (this.link !== link) return;
+    this.link = null;
+    link.sock?.destroy();
+    this.proc = null;
+    if (this.status === 'running') this.status = code === 0 ? 'done' : 'error';
+    this.emit('exit', { code });
+    this.emit('update');
+  }
+
+  killHost(link) {
+    if (link.sock?.writable) { link.sock.write(JSON.stringify({ t: 'kill' }) + '\n'); return; }
+    const meta = readMeta(link.metaFile);
+    if (meta?.pipe === link.pipe) { link.hostPid = meta.pid; link.claudePid = meta.claudePid; }
+    if (!link.hostPid) { link.outq.push(JSON.stringify({ t: 'kill' }) + '\n'); return; } // host still starting
+    try { if (link.claudePid) process.kill(link.claudePid); } catch { /* gone */ }
+    try { process.kill(link.hostPid); } catch { /* gone */ }
+  }
+
+  // Every stdin write to claude goes through here, direct or via the host.
+  get canWrite() { return this.direct ? !!this.proc?.stdin?.writable : !!this.link; }
+
+  writeToClaude(str) {
+    if (!this.canWrite) return;
+    if (this.direct) { this.proc.stdin.write(str); return; }
+    const line = JSON.stringify({ t: 'i', d: Buffer.from(str).toString('base64') }) + '\n';
+    if (this.link.sock?.writable) this.link.sock.write(line);
+    else this.link.outq.push(line); // connecting/reconnecting: delivered on (re)attach
+  }
+
   flushPending() {
     for (const t of this.pendingSends ?? []) this.send(t);
     this.pendingSends = [];
@@ -154,7 +303,7 @@ export class Worker extends EventEmitter {
     const flat = text.length > 2000 ? text.slice(0, 2000) + ' …[truncated]' : text;
     this.pushLine(`> ${flat}`);
     const msg = { type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } };
-    if (this.proc?.stdin?.writable) this.proc.stdin.write(JSON.stringify(msg) + '\n');
+    this.writeToClaude(JSON.stringify(msg) + '\n');
     this.status = 'running';
     this.emit('update');
   }
@@ -233,6 +382,8 @@ export class Worker extends EventEmitter {
     } else if (ev.type === 'result') {
       if (typeof ev.total_cost_usd === 'number') {
         // total_cost_usd is cumulative for the process, not per turn: add only the delta
+        // after a reattach the first total is a baseline: earlier spend is already in this.cost
+        if (this.procCostUnknown) { this.procCostUnknown = false; this.procCost = ev.total_cost_usd; }
         const delta = Math.max(0, ev.total_cost_usd - (this.procCost ?? 0));
         this.procCost = ev.total_cost_usd;
         this.cost += delta;
@@ -255,8 +406,8 @@ export class Worker extends EventEmitter {
   // Answer the oldest pending can_use_tool prompt (wire shape verified against cli.js).
   respondPermission(allow) {
     const req = this.permRequests?.shift();
-    if (!req || !this.proc?.stdin?.writable) return;
-    this.proc.stdin.write(JSON.stringify({
+    if (!req || !this.canWrite) return;
+    this.writeToClaude(JSON.stringify({
       type: 'control_response',
       response: {
         subtype: 'success',
@@ -341,7 +492,7 @@ export class Worker extends EventEmitter {
     if (!this.proc) { this.model = model; return; }
     const id = `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     (this.modelRequests ??= new Map()).set(id, model);
-    if (this.proc?.stdin?.writable) this.proc.stdin.write(JSON.stringify({
+    this.writeToClaude(JSON.stringify({
       type: 'control_request', request_id: id, request: { subtype: 'set_model', model },
     }) + '\n');
   }
@@ -349,18 +500,18 @@ export class Worker extends EventEmitter {
   // Switch permission mode on the live session; also used for the next launch.
   setPermissionMode(mode) {
     this.permissionMode = mode;
-    if (!this.proc?.stdin?.writable) return;
+    if (!this.canWrite) return;
     const id = `mode-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     (this.modeRequests ??= new Map()).set(id, mode);
-    this.proc.stdin.write(JSON.stringify({
+    this.writeToClaude(JSON.stringify({
       type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode },
     }) + '\n');
   }
 
   // Esc-equivalent: stop the current turn, session stays alive for the next prompt.
   interrupt() {
-    if (!this.proc?.stdin?.writable) return;
-    this.proc.stdin.write(JSON.stringify({
+    if (!this.canWrite) return;
+    this.writeToClaude(JSON.stringify({
       type: 'control_request',
       request_id: `int-${Date.now()}`,
       request: { subtype: 'interrupt' },

@@ -39,6 +39,7 @@ let remote = false; // --remote: internet via cloudflared tunnel if installed, e
 const PERM_MODES = { ask: 'acceptEdits', acceptedits: 'acceptEdits', auto: 'auto', bypass: 'bypassPermissions', bypasspermissions: 'bypassPermissions', yolo: 'bypassPermissions', manual: 'manual', default: 'acceptEdits' };
 let permMode = 'acceptEdits';
 let permModeFromArgs = false;
+let directMode = false; // --direct: claude as our own child (old transport) instead of a detached session host
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '-C') cwd = normDir(argv[++i]);
   else if (argv[i] === '--budget') { budget = parseBudget(argv[++i]) ?? budget; budgetFromArgs = true; }
@@ -48,6 +49,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--host') host = argv[++i];
   else if (argv[i] === '--remote') remote = true;
   else if (argv[i] === '--auto-approve') autoApprove = true;
+  else if (argv[i] === '--direct') directMode = true;
   else if (argv[i] === '--mode') { permMode = PERM_MODES[String(argv[++i]).toLowerCase()] ?? permMode; permModeFromArgs = true; }
   else if (argv[i] === 'resume' && !resumeMode && !task) resumeMode = true;
   else if (resumeMode && !resumeRunId) resumeRunId = argv[i];
@@ -84,7 +86,10 @@ if (resumeMode) {
   runId = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   runDir = join(cwd, '.skylla', 'runs', runId);
 }
-if (!startIdle) mkdirSync(join(runDir, 'handoffs'), { recursive: true });
+if (!startIdle) {
+  mkdirSync(join(runDir, 'handoffs'), { recursive: true });
+  mkdirSync(join(runDir, 'hosts'), { recursive: true });
+}
 
 // mechanical guards for workers: destructive git ops are denied in code, not prompts
 let guardsFile;
@@ -741,6 +746,8 @@ function spawnWorker({ name, model, prompt, worktree }) {
     systemPrompt: WORKER_PROMPT,
     settingsFile: guardsFile,
     permissionMode: permMode,
+    direct: directMode,
+    hostsDir: join(runDir, 'hosts'),
   });
   wireWorker(w);
   state.workers.push(w);
@@ -885,6 +892,8 @@ function buildOrchestrator(model) {
     color: 'white',
     systemPrompt: orchSysPrompt(model),
     permissionMode: permMode,
+    direct: directMode,
+    hostsDir: join(runDir, 'hosts'),
     // delegation must go through @@SPAWN so workers are real, visible, budgeted
     // sessions - built-in subagents would hide inside the orchestrator's session
     disallowedTools: ['Agent', 'Task'],
@@ -1009,6 +1018,7 @@ function startFromLauncher({ dir, model, effort, mode, budget: pickBudget, actio
   }
   state.runDir = runDir;
   mkdirSync(join(runDir, 'handoffs'), { recursive: true });
+  mkdirSync(join(runDir, 'hosts'), { recursive: true });
   writeGuards();
   state.launcher = false;
   if (manifest) {
@@ -1029,6 +1039,14 @@ function startOrchestrator(effort) {
   o.start(task ?? 'No initial task given. Greet the user briefly and wait for instructions.');
 }
 
+// a session host that outlived the previous skylla: its meta file, if the host pid is alive
+function liveHost(name) {
+  if (directMode) return null;
+  let meta;
+  try { meta = JSON.parse(readFileSync(join(runDir, 'hosts', `${name}.meta.json`), 'utf8')); } catch { return null; }
+  try { process.kill(meta.pid, 0); return meta; } catch (e) { return e.code === 'EPERM' ? meta : null; }
+}
+
 function resumeRun(m, { keepMode = false } = {}) {
   state.title = m.title ?? null;
   if (!permModeFromArgs && !keepMode && m.permMode) permMode = state.permMode = m.permMode;
@@ -1042,14 +1060,15 @@ function resumeRun(m, { keepMode = false } = {}) {
   // orchestrator decides who actually continues (no uncontrolled restart burst)
   for (const mw of m.workers ?? []) {
     if (mw.retired) { state.retired.push(mw); continue; } // keep cost, no panel
-    const w = new Worker({ name: mw.name, model: mw.model, cwd: mw.cwd ?? cwd, color: mw.color, systemPrompt: WORKER_PROMPT, settingsFile: guardsFile, permissionMode: permMode });
+    const w = new Worker({ name: mw.name, model: mw.model, cwd: mw.cwd ?? cwd, color: mw.color, systemPrompt: WORKER_PROMPT, settingsFile: guardsFile, permissionMode: permMode, direct: directMode, hostsDir: join(runDir, 'hosts') });
     w.effort = mw.effort;
     w.cost = mw.cost ?? 0;
     w.generation = mw.generation ?? 1;
     w.sessionIds = mw.sessions ?? [];
     wireWorker(w);
     state.workers.push(w);
-    try { w.resume(); }
+    const live = liveHost(w.name);
+    try { if (live) w.attach(live); else w.resume(); }
     catch (e) { w.status = 'error'; w.pushLine(`[skylla] resume failed: ${e.message}`); }
   }
   const o = buildOrchestrator(m.orchestrator?.model ?? (MODEL_ALIASES[currentOrchModel()] ?? currentOrchModel()));
@@ -1059,7 +1078,10 @@ function resumeRun(m, { keepMode = false } = {}) {
   o.generation = o.sessionIds.length;
   state.planApproved = true; // a resumed run was already mid-flight; don't re-gate existing work
   lastTotalForWeekly = totalCost(); // rehydrated spend is already in the weekly tally
-  if (o.sessionIds.length) {
+  const liveOrch = o.sessionIds.length && liveHost(o.name);
+  if (liveOrch) {
+    o.attach(liveOrch); // still running warm in its host: nothing to replay
+  } else if (o.sessionIds.length) {
     o.resume('[system] skylla was restarted and this run resumed. Workers are reattached but idle; any that died mid-task did not finish. Re-sync: review state, @@SEND continuation prompts to workers that should proceed, respawn from handoffs if a session is broken, or wrap up.');
   } else {
     startOrchestrator();
