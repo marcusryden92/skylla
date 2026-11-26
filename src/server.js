@@ -55,7 +55,7 @@ function snapshot(state) {
   };
 }
 
-export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, host = '127.0.0.1', port = 0, token = null }) {
+export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, onInstances, host = '127.0.0.1', port = 0, token = null }) {
   const htmlPath = join(dirname(fileURLToPath(import.meta.url)), 'web', 'index.html');
   const clients = new Set();
 
@@ -131,6 +131,10 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       // read-only history for the dashboard's git tile
       const send = out => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out ?? { ok: false, text: 'unavailable' }));
       if (onGitTree) onGitTree(send); else send(null);
+    } else if (u.pathname === '/instances' && req.method === 'GET') {
+      // local only: the list carries the other instances' auth tokens
+      if (!isLocal) { res.writeHead(403).end('local only'); return; }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(onInstances?.() ?? []));
     } else if (u.pathname === '/trust' && req.method === 'GET') {
       const dir = u.searchParams.get('dir') ?? '';
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ trusted: !!isTrusted?.(dir) }));

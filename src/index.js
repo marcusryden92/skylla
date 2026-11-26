@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, writeFileSync, appendFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, appendFileSync, readFileSync, readdirSync, existsSync, unlinkSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { spawn, execFile, execFileSync, spawnSync } from 'node:child_process';
@@ -167,6 +167,7 @@ function saveManifest() {
 
 // --- UI: Electron window (default) or terminal via --tui ---
 let rerender = () => {};
+let writeInstanceReg = () => {}; // no-op in TUI mode
 let requestRemote = () => ({ ok: false, text: 'remote is only available in the dashboard (web) mode' });
 if (useTui) {
   const React = (await import('react')).default;
@@ -197,6 +198,19 @@ if (useTui) {
     token,
     onInput: handleUserInput,
     onStart: opts => startFromLauncher(opts),
+    onInstances: () => {
+      const regDir = join(homedir(), '.skylla', 'instances');
+      if (!existsSync(regDir)) return [];
+      const out = [];
+      for (const f of readdirSync(regDir)) {
+        const file = join(regDir, f);
+        let r;
+        try { r = JSON.parse(readFileSync(file, 'utf8')); } catch { continue; }
+        try { process.kill(r.pid, 0); } catch { try { unlinkSync(file); } catch {} continue; }
+        out.push({ pid: r.pid, port: r.port, token: r.token, cwd: r.cwd, startedAt: r.startedAt, self: r.pid === process.pid });
+      }
+      return out.sort((a, b) => a.startedAt - b.startedAt);
+    },
     // "open folder": new window = fresh skylla instance; current = repoint this one
     onOpenFolder: ({ dir, model, mode, runId }) => {
       if (mode === 'current') return startFromLauncher({ dir, model, action: 'new' });
@@ -286,6 +300,20 @@ if (useTui) {
   rerender = broadcast;
   if (host !== '127.0.0.1') state.remoteUrl = url; // LAN mode: QR immediately
   console.log(`skylla dashboard: ${url}`);
+
+  // instance registry: lets each dashboard show tabs for the other skylla windows
+  const dashPort = new URL(url).port;
+  const startedAt = Date.now();
+  const regDir = join(homedir(), '.skylla', 'instances');
+  const regFile = join(regDir, `${process.pid}.json`);
+  writeInstanceReg = () => {
+    try {
+      mkdirSync(regDir, { recursive: true });
+      writeFileSync(regFile, JSON.stringify({ pid: process.pid, port: dashPort, token, cwd, startedAt }));
+    } catch { /* best effort */ }
+  };
+  writeInstanceReg();
+  process.on('exit', () => { try { unlinkSync(regFile); } catch {} });
 
   // internet tunnel: also startable mid-run from the dashboard's Remote button
   let cfProc = null;
@@ -962,6 +990,7 @@ function startFromLauncher({ dir, model, effort, mode, budget: pickBudget, actio
   state.title = null;
   cwd = nextCwd;
   state.cwd = cwd;
+  writeInstanceReg();
   state.layout = null;
   try { state.layout = JSON.parse(readFileSync(layoutFile(), 'utf8')); } catch { /* none yet */ }
   if (mode) permMode = state.permMode = mode; // explicit start-screen pick; set before sessions launch

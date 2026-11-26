@@ -62,6 +62,14 @@
   }
   #titlebar b { color: var(--accent); letter-spacing: 2px; }
   #titlebar .logo { width: 18px; height: 18px; flex: none; margin-right: -4px; }
+  #tabs { display: flex; gap: 4px; min-width: 0; overflow: hidden; }
+  .tab {
+    background: var(--btn); border: 1px solid var(--border); border-radius: 6px;
+    color: var(--dim); font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+    max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .tab:hover { border-color: var(--link); }
+  .tab.cur { color: var(--link); border-color: var(--link); cursor: default; }
   #titlebar .cwd { color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
   #titlebar button {
     -webkit-app-region: no-drag;
@@ -649,6 +657,7 @@
       <path d="M804.127 196C804.127 196 498.255 196 498.255 500.436C498.255 804.872 195 804 195 804" stroke-width="56" stroke="#F4F4F4"/>
     </svg>
     <b>SKYLLA</b>
+    <div id="tabs"></div>
     <button id="open-folder" hidden>Open Folder</button>
     <button id="shell-btn" title="toggle the shared shell console tile">Shell</button>
     <button id="git-btn" title="toggle a read-only git history tile">Git</button>
@@ -1500,6 +1509,33 @@ document.getElementById('git-btn').addEventListener('click', () => {
   saveLayout();
   if (lastState) render(lastState);
 });
+
+// --- folder tabs: one per running skylla instance (local clients only) ---
+const tabsEl = document.getElementById('tabs');
+async function refreshTabs() {
+  let list;
+  try {
+    const r = await fetch(api('/instances'));
+    if (!r.ok) throw 0;
+    list = await r.json();
+  } catch { list = []; }
+  if (!Array.isArray(list) || list.length < 2) { tabsEl.innerHTML = ''; return; }
+  const base = c => String(c ?? '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(c ?? '');
+  const counts = {};
+  for (const i of list) counts[base(i.cwd)] = (counts[base(i.cwd)] ?? 0) + 1;
+  tabsEl.innerHTML = list.map((i, n) => {
+    const label = base(i.cwd) + (counts[base(i.cwd)] > 1 ? ':' + i.port : '');
+    return '<button class="tab' + (i.self ? ' cur' : '') + '" data-n="' + n + '" title="' + esc(String(i.cwd ?? '')) + '">' + esc(label) + '</button>';
+  }).join('');
+  for (const b of tabsEl.querySelectorAll('.tab:not(.cur)')) {
+    const i = list[b.dataset.n];
+    b.addEventListener('click', () => {
+      location.href = 'http://' + location.hostname + ':' + encodeURIComponent(i.port) + '/?t=' + encodeURIComponent(i.token);
+    });
+  }
+}
+refreshTabs();
+setInterval(refreshTabs, 15000);
 
 // --- appearance settings (⚙): theme + line-width cap, persisted locally ---
 const settings = { theme: 'cool', colw: '' };
