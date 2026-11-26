@@ -36,7 +36,7 @@ let host = '127.0.0.1'; // --host 0.0.0.0 (or a LAN/tailscale IP) enables remote
 let autoApprove = false; // --auto-approve skips the spend gate
 let remote = false; // --remote: internet via cloudflared tunnel if installed, else LAN IP
 // permission mode for every session: ask (edits auto, shell asks) | auto | bypass | manual
-const PERM_MODES = { ask: 'acceptEdits', acceptedits: 'acceptEdits', auto: 'auto', bypass: 'bypassPermissions', bypasspermissions: 'bypassPermissions', yolo: 'bypassPermissions', manual: 'manual', default: 'manual' };
+const PERM_MODES = { ask: 'acceptEdits', acceptedits: 'acceptEdits', auto: 'auto', bypass: 'bypassPermissions', bypasspermissions: 'bypassPermissions', yolo: 'bypassPermissions', manual: 'manual', default: 'acceptEdits' };
 let permMode = 'acceptEdits';
 let permModeFromArgs = false;
 for (let i = 0; i < argv.length; i++) {
@@ -277,6 +277,7 @@ if (useTui) {
 
   // internet tunnel: also startable mid-run from the dashboard's Remote button
   let cfProc = null;
+  process.on('exit', () => cfProc?.kill());
   function startTunnel() {
     if (cfProc) return { ok: true, text: state.remoteUrl ?? 'tunnel already starting - QR appears when ready' };
     if (!hasCloudflared()) return { ok: false, text: 'cloudflared is not installed.\nRun once: winget install Cloudflare.cloudflared' };
@@ -293,7 +294,6 @@ if (useTui) {
     cfProc.stdout.on('data', sniff);
     cfProc.stderr.on('data', sniff);
     cfProc.on('exit', () => { cfProc = null; });
-    process.on('exit', () => cfProc?.kill());
     return { ok: true, text: 'starting tunnel - the QR button appears when ready' };
   }
   requestRemote = startTunnel;
@@ -462,6 +462,10 @@ function handleUserInput(text) {
     const n = parseBudget(bm[2]);
     if (n === undefined) {
       state.orchestrator?.pushLine(`[skylla] /budget: "${bm[2]}" is not a number. Use /budget 30, /budget +10 or /budget unlimited`);
+      return rerender();
+    }
+    if (bm[1] && !Number.isFinite(state.budget)) {
+      state.orchestrator?.pushLine('[skylla] budget is unlimited - set an absolute cap first, e.g. /budget 30');
       return rerender();
     }
     setBudget(bm[1] ? state.budget + n : n);
@@ -732,7 +736,7 @@ function wireWorker(w) {
   w.on('result', () => {
     saveManifest();
     // budget + context guardrails, checked at turn boundaries
-    if (w.cost >= state.perWorkerBudget) {
+    if (w.cost > state.perWorkerBudget) {
       sysToOrch(`${w.name} exceeded per-worker budget ($${w.cost.toFixed(2)}). It was paused; decide: @@SEND to continue deliberately, or @@KILL.`);
     }
     if (w.contextPct >= state.recycleAtPct && !w.recyclePending) {
@@ -758,12 +762,12 @@ function recycleNow(w) {
   w.recyclePending = false;
   const handoff = w.handoffFile;
   w.handoffFile = null;
-  w.kill();
-  w.once('exit', () => {
+  const cb = () => {
     w.contextTokens = 0;
     if (w.swapTo) { w.model = MODEL_ALIASES[w.swapTo]; w.swapTo = null; }
     w.start(`You are resuming a task from a previous session. Read your handoff file at "${handoff}" and continue the work from there.`);
-  });
+  };
+  if (w.proc) { w.once('exit', cb); w.kill(); } else cb();
 }
 
 // --- orchestrator ---
@@ -831,6 +835,7 @@ const orchSysPrompt = model => ORCHESTRATOR_PROMPT
   + `\nYou are currently running as: ${model}. Tier judgments above refer to this.`;
 
 function buildOrchestrator(model) {
+  const orchRunDir = runDir; // capture at build time so an old orchestrator doesn't write into a new run's log
   const o = new Worker({
     name: 'orch',
     model,
@@ -846,11 +851,10 @@ function buildOrchestrator(model) {
   o.on('ratelimit', info => applyRateLimit(info, o.model));
   recordShell(o);
   o.on('text', text => {
-    appendFileSync(join(runDir, 'orch.log'), text + '\n---\n');
+    appendFileSync(join(orchRunDir, 'orch.log'), text + '\n---\n');
     if (text.includes('===HANDOFF_DONE===') && o.escalating) {
       const handoff = o.handoffFile;
-      o.kill();
-      o.once('exit', () => {
+      const cb = () => {
         o.escalating = false;
         o.contextTokens = 0;
         let target = o.pendingModel ?? currentOrchModel();
@@ -867,7 +871,8 @@ function buildOrchestrator(model) {
         o.systemPrompt = orchSysPrompt(o.model); // keep the "running as" line truthful
         o.start(`You are taking over as SKYLLA orchestrator mid-run. Read your predecessor's handoff at "${handoff}" and continue managing the run from there.`);
         saveManifest();
-      });
+      };
+      if (o.proc) { o.once('exit', cb); o.kill(); } else cb();
       return;
     }
     for (const d of parseDirectives(text)) {
@@ -932,7 +937,7 @@ function startFromLauncher({ dir, model, effort, budget: pickBudget, action = 'n
     catch { return { ok: false, text: `run ${resumeId} has an unreadable manifest` }; }
   }
 
-  for (const w of [state.orchestrator, ...state.workers]) w?.kill();
+  for (const w of [state.orchestrator, ...state.workers]) { w?.removeAllListeners(); w?.kill(); }
   state.workers = [];
   state.retired = [];
   state.orchestrator = null;
