@@ -748,7 +748,7 @@ const COLOR = {
   cyan: '#22d3ee', green: '#4ade80', yellow: '#facc15',
   magenta: '#e879c9', blue: '#60a5fa', red: '#f87171', white: '#e5e7eb',
 };
-const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 // remote mode: carry the auth token from the URL on every request
 const TOKEN = new URLSearchParams(location.search).get('t');

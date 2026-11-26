@@ -54,7 +54,7 @@ export function parseDirectives(text) {
   for (const line of text.split('\n')) {
     const m = line.match(/^@@(SPAWN|SEND|KILL|DONE|ESCALATE|HANDOFF|PLAN)\s+(\{.*\})\s*$/);
     if (!m) continue;
-    try { out.push({ kind: m[1], ...JSON.parse(m[2]) }); }
+    try { out.push({ ...JSON.parse(m[2]), kind: m[1] }); } // kind last: the payload must not override the directive verb
     catch { out.push({ kind: 'PARSE_ERROR', raw: line }); }
   }
   return out;

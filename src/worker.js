@@ -115,7 +115,8 @@ export class Worker extends EventEmitter {
         writeFileSync(file, this.systemPrompt);
         args.push('--append-system-prompt-file', file);
       }
-      this.proc = spawn('claude', args.map(a => `"${a}"`), { cwd: this.cwd, shell: true, windowsHide: true, env });
+      // cmd.exe quoting: embedded quotes become "" so no arg can break out of its quotes
+      this.proc = spawn('claude', args.map(a => `"${String(a).replace(/"/g, '""')}"`), { cwd: this.cwd, shell: true, windowsHide: true, env });
     }
     this.proc.stdout.on('data', d => this.onData(d));
     this.proc.stderr.on('data', d => this.pushLine(String(d).trim()));

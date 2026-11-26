@@ -187,8 +187,9 @@ if (useTui) {
     port = 7777;
     console.log('cloudflared not found - remote limited to your Wi-Fi. For internet access: winget install Cloudflare.cloudflared');
   }
-  // token always exists; the server only enforces it for non-local clients
-  const token = randomUUID().replaceAll('-', '').slice(0, 8);
+  // token always exists and is required on every request (the dashboard and
+  // Electron window get it in their URL); full UUID so it can't be brute-forced
+  const token = randomUUID().replaceAll('-', '');
   const { broadcast, url } = await startServer({
     state,
     host,
@@ -656,6 +657,11 @@ function governedModel(alias) {
 
 // --- worker lifecycle ---
 function spawnWorker({ name, model, prompt, worktree }) {
+  // name becomes a worktree path, branch name, and prompt-file name; model reaches the CLI argv
+  if (!/^[\w-]{1,32}$/.test(String(name ?? '')))
+    return sysToOrch(`SPAWN rejected: invalid worker name "${String(name).slice(0, 40)}" (letters, digits, - and _ only).`);
+  if (!MODEL_ALIASES[model] && !/^[a-zA-Z0-9.[\]-]{1,64}$/.test(String(model ?? '')))
+    return sysToOrch(`SPAWN rejected: invalid model "${String(model).slice(0, 40)}" - use haiku | sonnet | opus | fable.`);
   if (!state.planApproved)
     return sysToOrch(`SPAWN rejected: no user-approved plan. Emit @@PLAN and wait for approval.`);
   if (state.workers.some(w => w.name === name)) return sysToOrch(`SPAWN rejected: ${name} already exists. Use @@SEND.`);

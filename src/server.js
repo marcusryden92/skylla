@@ -59,11 +59,23 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
   const htmlPath = join(dirname(fileURLToPath(import.meta.url)), 'web', 'index.html');
   const clients = new Set();
 
+  // accumulate a JSON body with a 1MB cap so a hostile POST can't exhaust the heap
+  const readBody = (req, res, cb) => {
+    let body = '';
+    req.on('data', c => {
+      body += c;
+      if (body.length > 1024 * 1024) { res.writeHead(413).end(); req.destroy(); }
+    });
+    req.on('end', () => cb(body));
+  };
+
   const srv = createServer((req, res) => {
     const u = new URL(req.url, 'http://localhost');
-    // token required for non-local clients only (the desktop window is always trusted)
+    // token required for ALL clients, local ones included: localhost requests can
+    // come from any webpage in the user's browser (CSRF), not just our own UIs.
+    // The dashboard, Electron window, and PWA all carry ?t= in their URL.
     const isLocal = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
-    if (token && !isLocal && u.searchParams.get('t') !== token) {
+    if (token && u.searchParams.get('t') !== token) {
       res.writeHead(401).end('unauthorized');
       return;
     }
@@ -77,16 +89,12 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       clients.add(res);
       req.on('close', () => clients.delete(res));
     } else if (u.pathname === '/send' && req.method === 'POST') {
-      let body = '';
-      req.on('data', c => { body += c; });
-      req.on('end', () => {
+      readBody(req, res, body => {
         try { onInput(String(JSON.parse(body).text ?? '')); } catch { /* ignore bad payloads */ }
         res.writeHead(204).end();
       });
     } else if (u.pathname === '/open' && req.method === 'POST') {
-      let body = '';
-      req.on('data', c => { body += c; });
-      req.on('end', () => {
+      readBody(req, res, body => {
         try {
           const { dir, model, mode, runId } = JSON.parse(body);
           if (dir) onOpenFolder?.({ dir: String(dir), model: model ? String(model) : null, mode: ['current', 'resume'].includes(mode) ? mode : 'new', runId: runId ? String(runId) : null });
@@ -94,9 +102,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
         res.writeHead(204).end();
       });
     } else if (u.pathname === '/layout' && req.method === 'POST') {
-      let body = '';
-      req.on('data', c => { body += c; });
-      req.on('end', () => {
+      readBody(req, res, body => {
         try { onLayout?.(JSON.parse(body).tree ?? null); } catch { /* ignore */ }
         res.writeHead(204).end();
       });
@@ -121,18 +127,17 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       const dir = u.searchParams.get('dir') ?? '';
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ trusted: !!isTrusted?.(dir) }));
     } else if (u.pathname === '/trust' && req.method === 'POST') {
-      let body = '';
-      req.on('data', c => { body += c; });
-      req.on('end', () => {
+      // local clients only: trusting a directory grants its .claude/settings.json
+      // permission overrides, too much power for a remote (even tokened) client
+      if (!isLocal) { res.writeHead(403).end('local only'); return; }
+      readBody(req, res, body => {
         let out = { trusted: false };
         try { out = onTrust?.(String(JSON.parse(body).dir ?? '')) ?? out; } catch { /* unreadable config */ }
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
       });
     } else if (u.pathname === '/start' && req.method === 'POST') {
       // start screen: new run or resume, in this or another folder
-      let body = '';
-      req.on('data', c => { body += c; });
-      req.on('end', () => {
+      readBody(req, res, body => {
         let out = { ok: false, text: 'bad request' };
         try {
           const { dir, model, action, runId, task, effort, budget } = JSON.parse(body);
