@@ -2,13 +2,17 @@
 // Actual spend comes from claude's own total_cost_usd; this table is for intuition.
 // Adjust rates here if they drift from the official price list.
 export const PRICING = {
-  'claude-fable-5':     { input: 15,   output: 75,  label: 'fable' },  // ~5x sonnet
-  'claude-opus-4-6':    { input: 5,    output: 25,  label: 'opus' },
-  'claude-sonnet-4-6':  { input: 3,    output: 15,  label: 'sonnet' },
-  'claude-haiku-4-5':   { input: 1,    output: 5,   label: 'haiku' },
+  'claude-fable-5-2':   { input: 8,    output: 40,  label: 'fable' },
+  'claude-opus-5-5':    { input: 4,    output: 20,  label: 'opus' },
+  'claude-sonnet-5-5':  { input: 2,    output: 10,  label: 'sonnet' },
+  'claude-haiku-5-5':   { input: 0.10, output: 0.50, label: 'haiku' },
+  'claude-fable-5':     { input: 10,   output: 50,  label: 'fable' },  // legacy
+  'claude-opus-4-6':    { input: 5,    output: 25,  label: 'opus' },   // legacy
+  'claude-sonnet-4-6':  { input: 3,    output: 15,  label: 'sonnet' }, // legacy
+  'claude-haiku-4-5':   { input: 1,    output: 5,   label: 'haiku' },  // legacy
 };
 
-export const BASELINE = 'claude-sonnet-4-6'; // multiplier shown relative to sonnet
+export const BASELINE = 'claude-sonnet-5-5'; // multiplier shown relative to sonnet
 
 export function resolvePricing(model) {
   if (!model) return null;

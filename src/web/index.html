@@ -764,9 +764,9 @@ for (const [rel, href] of [['manifest', api('/manifest.json')], ['apple-touch-ic
 // markdown-lite: enough to make Claude's habitual **bold**, `code`, and # headings readable
 function md(s) {
   return s
+    .replace(/^(#{1,4})\s+(.*)$/, (_, h, t) => `<span class="mdhead">${t}</span>`)
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
     .replace(/`([^`]+)`/g, '<span class="mdcode">$1</span>')
-    .replace(/^(#{1,4})\s+(.*)$/, (_, h, t) => `<span class="mdhead">${t}</span>`)
     .replace(/^[-*]\s+/, '• ');
 }
 
@@ -1086,7 +1086,7 @@ function renderWorker(p, w) {
   const { el, body } = p;
   const tag = el.querySelector('.tag');
   tag.textContent = w.name;
-  tag.style.background = COLOR[w.color] ?? w.color;
+  tag.style.background = COLOR[w.color] ?? '#8b949e';
   const modeNote = w.wantMode && w.mode && w.wantMode !== w.mode ? ` · ${MODE_LABEL[w.mode] ?? w.mode} (no ${MODE_LABEL[w.wantMode] ?? w.wantMode})` : '';
   el.querySelector('.meta').textContent = `${w.label} ${w.mult.toFixed(1)}x gen${w.generation}${modeNote}`;
   el.querySelector('.cost').textContent = `$${w.cost.toFixed(2)}`;
@@ -1286,7 +1286,7 @@ function renderShell(p, s) {
   if (sel && !sel.isCollapsed && body.contains(sel.anchorNode)) return;
   const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
   const html = (s.shellLog ?? []).map(e =>
-    `<div class="sh-cmd"><span class="tag" style="background:${COLOR[e.color] ?? e.color}">${esc(e.w)}</span> <span class="dollar">$</span> ${esc(e.cmd)}</div>`
+    `<div class="sh-cmd"><span class="tag" style="background:${COLOR[e.color] ?? '#8b949e'}">${esc(e.w)}</span> <span class="dollar">$</span> ${esc(e.cmd)}</div>`
     + (e.out ? `<div class="sh-out">${esc(e.out)}</div>` : '')
   ).join('') || '<div class="sh-out">(no shell commands yet)</div>';
   if (body.dataset.html !== html) {
@@ -1304,10 +1304,12 @@ document.getElementById('shell-btn').addEventListener('click', () => {
 });
 
 const offline = document.getElementById('flag-offline');
+let _retryDelay = 2000;
 function connect() {
   const es = new EventSource(api('/events'));
   es.onmessage = e => { offline.style.display = 'none'; render(JSON.parse(e.data)); };
-  es.onerror = () => { offline.style.display = ''; es.close(); setTimeout(connect, 2000); };
+  es.onopen = () => { _retryDelay = 2000; };
+  es.onerror = () => { offline.style.display = ''; es.close(); setTimeout(connect, _retryDelay); _retryDelay = Math.min(_retryDelay * 2, 30000); };
 }
 connect();
 
@@ -1360,7 +1362,7 @@ function updateSuggest() {
   sugSel = Math.min(sugSel, sugItems.length - 1);
   suggest.innerHTML = sugItems.map((t, i) => `
     <div class="item${i === sugSel ? ' sel' : ''}" data-i="${i}">
-      <span class="tag" style="background:${COLOR[t.color] ?? t.color}">${esc(t.name)}</span>
+      <span class="tag" style="background:${COLOR[t.color] ?? '#8b949e'}">${esc(t.name)}</span>
       <span class="dim">${esc((t.sessions?.at(-1) ?? '').slice(0, 8))}</span>
       <span class="dim">${esc(t.label)} · ${esc(t.status)}</span>
     </div>`).join('');
@@ -1758,6 +1760,11 @@ function renderPlan(s) {
 }
 
 // --- toasts: fire when something needs you and the window isn't focused ---
+if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+  const reqPerm = () => { Notification.requestPermission(); };
+  document.addEventListener('click', reqPerm, { once: true });
+  document.addEventListener('keydown', reqPerm, { once: true });
+}
 const prevNote = { done: false, budget: false, states: {} };
 function notifyTransitions(s, totalCost) {
   if (typeof Notification === 'undefined') return;

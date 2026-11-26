@@ -106,7 +106,7 @@ function splitByWeight(items, total) {
 export function App({ state, onSubmit }) {
   const { stdout } = useStdout();
   const { isRawModeSupported } = useStdin();
-  const rows = (stdout?.rows ?? 40) - 3;   // minus status bar + input bar
+  const rows = Math.max(6, (stdout?.rows ?? 40) - 3);   // minus status bar + input bar
   const workers = state.workers;
   const n = workers.length;
 

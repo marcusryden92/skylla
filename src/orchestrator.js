@@ -42,10 +42,10 @@ Your built-in Agent/subagent tool is NOT a handoff: subagents run inside your ow
 `.trim();
 
 export const MODEL_ALIASES = {
-  haiku: 'claude-haiku-4-5',
-  sonnet: 'claude-sonnet-4-6',
-  opus: 'claude-opus-4-6',
-  fable: 'claude-fable-5',
+  haiku: 'claude-haiku-5-5',
+  sonnet: 'claude-sonnet-5-5',
+  opus: 'claude-opus-5-5',
+  fable: 'claude-fable-5-2',
 };
 
 // Parse @@DIRECTIVE {json} lines out of orchestrator text.

@@ -15,6 +15,7 @@ if errorlevel 1 (
 
 echo installing dependencies...
 where pnpm >nul 2>nul && (call pnpm install) || (call npm install)
+if errorlevel 1 (echo ERROR: dependency install failed & exit /b 1)
 
 where claude >nul 2>nul
 if errorlevel 1 (
