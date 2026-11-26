@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { writeFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
@@ -38,6 +39,7 @@ export class Worker extends EventEmitter {
     this.recyclePending = false;
     this.proc = null;
     this.buf = '';
+    this.decoder = new StringDecoder('utf8');
   }
 
   get contextPct() { return Math.min(100, Math.round((this.contextTokens / contextLimitFor(this.model)) * 100)); }
@@ -118,6 +120,14 @@ export class Worker extends EventEmitter {
       // cmd.exe quoting: embedded quotes become "" so no arg can break out of its quotes
       this.proc = spawn('claude', args.map(a => `"${String(a).replace(/"/g, '""')}"`), { cwd: this.cwd, shell: true, windowsHide: true, env });
     }
+    this.proc.on('error', err => {
+      this.pushLine(`[skylla] spawn error: ${err.message}`);
+      this.status = 'error';
+      this.proc = null;
+      this.emit('exit', { code: 1 });
+      this.emit('update');
+    });
+    this.proc.stdin.on('error', () => {}); // suppress EPIPE on dying process
     this.proc.stdout.on('data', d => this.onData(d));
     this.proc.stderr.on('data', d => this.pushLine(String(d).trim()));
     this.effectiveMode = 'acceptEdits';
@@ -144,13 +154,13 @@ export class Worker extends EventEmitter {
     const flat = text.length > 2000 ? text.slice(0, 2000) + ' …[truncated]' : text;
     this.pushLine(`> ${flat}`);
     const msg = { type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } };
-    this.proc.stdin.write(JSON.stringify(msg) + '\n');
+    if (this.proc?.stdin?.writable) this.proc.stdin.write(JSON.stringify(msg) + '\n');
     this.status = 'running';
     this.emit('update');
   }
 
   onData(chunk) {
-    this.buf += chunk;
+    this.buf += this.decoder.write(chunk);
     let idx;
     while ((idx = this.buf.indexOf('\n')) >= 0) {
       const line = this.buf.slice(0, idx).trim();
@@ -243,7 +253,7 @@ export class Worker extends EventEmitter {
   // Answer the oldest pending can_use_tool prompt (wire shape verified against cli.js).
   respondPermission(allow) {
     const req = this.permRequests?.shift();
-    if (!req || !this.proc) return;
+    if (!req || !this.proc?.stdin?.writable) return;
     this.proc.stdin.write(JSON.stringify({
       type: 'control_response',
       response: {
@@ -269,8 +279,7 @@ export class Worker extends EventEmitter {
       const len = Math.min(size, 4 * 1024 * 1024);
       const buf = Buffer.alloc(len);
       const fd = openSync(file, 'r');
-      readSync(fd, buf, 0, len, size - len);
-      closeSync(fd);
+      try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
       text = buf.toString('utf8');
       if (len < size) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line
     } catch { return; }
@@ -330,7 +339,7 @@ export class Worker extends EventEmitter {
     if (!this.proc) { this.model = model; return; }
     const id = `model-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     (this.modelRequests ??= new Map()).set(id, model);
-    this.proc.stdin.write(JSON.stringify({
+    if (this.proc?.stdin?.writable) this.proc.stdin.write(JSON.stringify({
       type: 'control_request', request_id: id, request: { subtype: 'set_model', model },
     }) + '\n');
   }
@@ -338,7 +347,7 @@ export class Worker extends EventEmitter {
   // Switch permission mode on the live session; also used for the next launch.
   setPermissionMode(mode) {
     this.permissionMode = mode;
-    if (!this.proc) return;
+    if (!this.proc?.stdin?.writable) return;
     const id = `mode-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     (this.modeRequests ??= new Map()).set(id, mode);
     this.proc.stdin.write(JSON.stringify({
@@ -348,7 +357,7 @@ export class Worker extends EventEmitter {
 
   // Esc-equivalent: stop the current turn, session stays alive for the next prompt.
   interrupt() {
-    if (!this.proc) return;
+    if (!this.proc?.stdin?.writable) return;
     this.proc.stdin.write(JSON.stringify({
       type: 'control_request',
       request_id: `int-${Date.now()}`,
