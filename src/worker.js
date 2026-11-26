@@ -247,7 +247,7 @@ export class Worker extends EventEmitter {
 
   pushLine(line) {
     this.lines.push(line);
-    if (this.lines.length > 200) this.lines.splice(0, this.lines.length - 200);
+    if (this.lines.length > 1500) this.lines.splice(0, this.lines.length - 1500);
   }
 
   // Answer the oldest pending can_use_tool prompt (wire shape verified against cli.js).

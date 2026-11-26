@@ -26,7 +26,7 @@ function serializeWorker(w) {
     perm: w.permRequests?.[0]
       ? { tool: w.permRequests[0].tool, detail: JSON.stringify(w.permRequests[0].input ?? {}).slice(0, 160), more: w.permRequests.length - 1 }
       : null,
-    lines: w.lines.slice(-300),
+    lines: w.lines.slice(-600),
     label: resolvePricing(w.model)?.label ?? w.model ?? '?',
     mult: multiplier(w.model),
     mode: w.effectiveMode ?? null,

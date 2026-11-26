@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#161b22">
+<meta name="theme-color" content="var(--panel)">
 <title>skylla</title>
 <style>
   :root {
@@ -15,6 +15,22 @@
     --text: #c9d1d9;
     --dim: #8b949e;
     --accent: #e5e7eb;
+    --btn: #21262d;
+    --link: #58a6ff;
+    --sel: #1f2d3d;
+    --colw: none; /* optional cap on text line width, e.g. 100ch */
+  }
+  /* warmer alternative palette; toggled from the ⚙ menu */
+  body.warm {
+    --bg: #17120d;
+    --panel: #201913;
+    --border: #463a2b;
+    --text: #d8cdbc;
+    --dim: #a28f77;
+    --accent: #efe3d0;
+    --btn: #2b221a;
+    --link: #e3a857;
+    --sel: #3d2f1e;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -49,7 +65,7 @@
   #titlebar .cwd { color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
   #titlebar button {
     -webkit-app-region: no-drag;
-    background: #21262d;
+    background: var(--btn);
     border: 1px solid var(--border);
     border-radius: 6px;
     color: var(--text);
@@ -58,10 +74,10 @@
     padding: 3px 10px;
     cursor: pointer;
   }
-  #titlebar button:hover { border-color: #58a6ff; }
+  #titlebar button:hover { border-color: var(--link); }
   #titlebar select {
     -webkit-app-region: no-drag;
-    background: #21262d;
+    background: var(--btn);
     border: 1px solid var(--border);
     border-radius: 6px;
     color: var(--text);
@@ -71,7 +87,7 @@
     cursor: pointer;
     outline: none;
   }
-  #titlebar select:hover { border-color: #58a6ff; }
+  #titlebar select:hover { border-color: var(--link); }
   #titlebar select.danger { border-color: #f87171; color: #f87171; }
   /* in the open dropdown only Bypass is red, whatever is currently selected */
   #perm-mode option { color: var(--text); }
@@ -86,7 +102,7 @@
     min-height: 0;
     overflow: hidden;
   }
-  .panel.orchp { border-color: #6e7681; box-shadow: 0 0 0 1px #30363d; }
+  .panel.orchp { border-color: #6e7681; box-shadow: 0 0 0 1px var(--border); }
   #grid.none { display: none; }
   #grid .panel { position: absolute; }
   #grid .panel.ready {
@@ -102,7 +118,7 @@
   #drophint {
     position: absolute;
     background: rgba(88,166,255,.22);
-    border: 1px solid #58a6ff;
+    border: 1px solid var(--link);
     border-radius: 8px;
     z-index: 20;
     pointer-events: none;
@@ -147,7 +163,7 @@
   .head .meta, .head .cost { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tag, .status, .btns { flex: none; }
   .tag {
-    color: #0d1117;
+    color: var(--bg);
     font-weight: 700;
     padding: 1px 8px;
     border-radius: 4px;
@@ -172,7 +188,7 @@
     padding: 0 4px;
     border-radius: 4px;
   }
-  .pb:hover { color: var(--accent); background: #21262d; }
+  .pb:hover { color: var(--accent); background: var(--btn); }
 
   /* --- open-folder modal --- */
   #modal {
@@ -194,7 +210,7 @@
   #modal-box .dim { color: var(--dim); word-break: break-all; }
   #modal-box label { display: flex; align-items: center; gap: 10px; color: var(--dim); }
   #modal-box select, #modal-box button {
-    background: #21262d;
+    background: var(--btn);
     border: 1px solid var(--border);
     border-radius: 6px;
     color: var(--text);
@@ -202,7 +218,7 @@
     padding: 5px 12px;
     cursor: pointer;
   }
-  #modal-box select:hover, #modal-box button:hover { border-color: #58a6ff; }
+  #modal-box select:hover, #modal-box button:hover { border-color: var(--link); }
   #modal-row { display: flex; gap: 8px; justify-content: flex-end; }
 
   /* --- remote QR --- */
@@ -231,10 +247,10 @@
     padding: 7px 12px; border: 1px solid var(--border); border-radius: 6px;
     cursor: pointer; white-space: nowrap;
   }
-  .run-row:hover { border-color: #58a6ff; background: #21262d; }
+  .run-row:hover { border-color: var(--link); background: var(--btn); }
   #runs-cancel {
     align-self: flex-end;
-    background: #21262d; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--btn); border: 1px solid var(--border); border-radius: 6px;
     color: var(--text); font: inherit; font-size: 12px; padding: 4px 14px; cursor: pointer;
   }
 
@@ -257,7 +273,7 @@
   #planbar .est { color: var(--accent); font-weight: 700; flex: none; }
   #planbar button {
     flex: none;
-    background: #21262d;
+    background: var(--btn);
     border: 1px solid var(--border);
     border-radius: 6px;
     color: var(--text);
@@ -266,7 +282,7 @@
     cursor: pointer;
   }
   #planbar #plan-approve { border-color: #4ade80; color: #4ade80; font-weight: 700; }
-  #planbar button:hover { background: #30363d; }
+  #planbar button:hover { background: var(--border); }
 
   /* --- viewer overlay: transcripts + diffs --- */
   #viewer { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 90; display: flex; }
@@ -291,10 +307,10 @@
   }
   #viewer-head b { color: var(--accent); }
   #viewer-head button {
-    background: #21262d; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--btn); border: 1px solid var(--border); border-radius: 6px;
     color: var(--text); font: inherit; font-size: 12px; padding: 3px 12px; cursor: pointer;
   }
-  #viewer-head button:hover { border-color: #58a6ff; }
+  #viewer-head button:hover { border-color: var(--link); }
   #viewer-head .spacer { flex: 1; }
   #viewer-body {
     flex: 1;
@@ -308,14 +324,14 @@
   #viewer-body .d-del { color: #f87171; }
   #viewer-body .d-hunk { color: #7ee0ff; }
   #viewer-body .d-file { color: var(--accent); font-weight: 700; }
-  #viewer-body .t-user { color: #58a6ff; }
+  #viewer-body .t-user { color: var(--link); }
   #viewer-body .t-tool { color: #7ee0ff; }
   #viewer-body .t-res { color: var(--dim); }
 
   .ctx {
     flex: none;
     height: 3px;
-    background: #21262d;
+    background: var(--btn);
   }
   .ctx > div {
     height: 100%;
@@ -337,7 +353,7 @@
   .line.tool { color: var(--dim); }
   .line.tool .tname { color: #7ee0ff; font-weight: 600; }
   .line.sys { color: #d29922; }
-  .line.user { color: #58a6ff; font-weight: 600; margin: 8px 0 4px; }
+  .line.user { color: var(--link); font-weight: 600; margin: 8px 0 4px; }
   /* latest user message, pinned over the top of the body once scrolled past */
   .pin {
     position: absolute; left: 0; right: 8px; z-index: 3;
@@ -345,7 +361,7 @@
     background: var(--panel);
     border-bottom: 1px solid var(--border);
     box-shadow: 0 4px 8px -4px rgba(0,0,0,.6);
-    color: #58a6ff; font-weight: 600; line-height: 1.45;
+    color: var(--link); font-weight: 600; line-height: 1.45;
     white-space: pre-wrap; word-break: break-word;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
     cursor: pointer;
@@ -354,7 +370,7 @@
   .line.user.chunky { display: flex; align-items: flex-start; gap: 6px; }
   .msgtoggle {
     flex: none;
-    background: #21262d;
+    background: var(--btn);
     border: 1px solid var(--border);
     border-radius: 4px;
     color: var(--dim);
@@ -365,8 +381,8 @@
     cursor: pointer;
     margin-top: 2px;
   }
-  .msgtoggle:hover { color: var(--accent); border-color: #58a6ff; }
-  .mdcode { background: #21262d; border-radius: 4px; padding: 0 5px; color: #7ee0ff; }
+  .msgtoggle:hover { color: var(--accent); border-color: var(--link); }
+  .mdcode { background: var(--btn); border-radius: 4px; padding: 0 5px; color: #7ee0ff; }
   .mdhead { font-weight: 700; color: var(--accent); }
   .line.res { color: var(--dim); }
 
@@ -385,11 +401,11 @@
   .permbar .ptext { color: #d29922; font-weight: 600; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .permbar button {
     flex: none;
-    background: #21262d; border: 1px solid var(--border); border-radius: 5px;
+    background: var(--btn); border: 1px solid var(--border); border-radius: 5px;
     color: var(--text); font: inherit; font-size: 11px; padding: 2px 10px; cursor: pointer;
   }
   .permbar .p-allow { border-color: #4ade80; color: #4ade80; font-weight: 700; }
-  .permbar .p-deny:hover, .permbar .p-allow:hover { background: #30363d; }
+  .permbar .p-deny:hover, .permbar .p-allow:hover { background: var(--border); }
 
   /* fenced code blocks (``` ... ```) */
   .line.codeblock { background: #0b0e13; color: #a5d6ff; padding: 0 8px; border-left: 2px solid var(--border); }
@@ -425,7 +441,7 @@
     margin: 2px 0;
   }
   .cmdname {
-    color: #0d1117;
+    color: var(--bg);
     background: #a371f7;
     font-weight: 700;
     font-size: 11px;
@@ -440,9 +456,27 @@
   .cmdmeta { color: #c9b6f7; }
 
   /* --- start screen: shown on a blank launch, nothing runs until you pick --- */
+  /* optional readable-column cap; git graph is excluded (its art must not wrap) */
+  .body .line, .sh-out { max-width: var(--colw); }
+
+  /* --- appearance settings (⚙) --- */
+  #settingsmenu {
+    position: fixed; top: 38px; right: 12px; z-index: 60;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12px;
+  }
+  #settingsmenu .sm-sec { color: var(--dim); text-transform: uppercase; letter-spacing: 1px; font-size: 10px; }
+  #settingsmenu .sm-row { display: flex; gap: 6px; }
+  #settingsmenu button {
+    background: var(--btn); border: 1px solid var(--border); border-radius: 5px;
+    color: var(--text); font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+  }
+  #settingsmenu button:hover { border-color: var(--link); }
+  #settingsmenu button.cur { border-color: var(--link); color: var(--link); font-weight: 700; }
+
   /* --- read-only git history tile --- */
   .git-line { white-space: pre; font-size: 12px; line-height: 1.5; }
-  .git-graph { color: #58a6ff; }
+  .git-graph { color: var(--link); }
   .git-hash { color: #d29922; }
   .git-ref { color: #4ade80; }
   .git-meta { color: var(--dim); }
@@ -456,11 +490,11 @@
   .lsec { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
   .lfolder { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .lfolder #l-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lbtn { background: #21262d; border: 1px solid var(--border); border-radius: 6px; color: var(--text); font: inherit; font-size: 13px; padding: 6px 14px; cursor: pointer; }
-  .lbtn:hover { border-color: #58a6ff; }
+  .lbtn { background: var(--btn); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font: inherit; font-size: 13px; padding: 6px 14px; cursor: pointer; }
+  .lbtn:hover { border-color: var(--link); }
   .lbtn.primary { border-color: #4ade80; color: #4ade80; font-weight: 700; }
   .lmodels { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .lmodels .lbtn.sel { border-color: #58a6ff; background: #1f2d3d; color: #58a6ff; font-weight: 700; }
+  .lmodels .lbtn.sel { border-color: var(--link); background: var(--sel); color: var(--link); font-weight: 700; }
   .lmodels .spacer { flex: 1; }
   .lrowlbl { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; min-width: 48px; }
   .lmodels .lbtn.bypass { color: #f87171; }
@@ -471,14 +505,14 @@
     width: 80px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
     color: var(--text); font: inherit; font-size: 13px; padding: 5px 8px;
   }
-  .lbudget input:focus { outline: none; border-color: #58a6ff; }
+  .lbudget input:focus { outline: none; border-color: var(--link); }
   .lruns { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; }
   .lrun { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; min-width: 0; }
   .runtitle { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .runtitle.fallback { color: var(--dim); font-style: italic; }
   .runlast { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .runmeta { color: var(--dim); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
-  .lrun:hover { border-color: #58a6ff; background: #1c2128; }
+  .lrun:hover { border-color: var(--link); background: #1c2128; }
   .latest { color: #4ade80; font-size: 11px; }
 
   /* --- status bar + input --- */
@@ -519,14 +553,14 @@
     display: flex;
     z-index: 2;
   }
-  #attach:hover { color: var(--accent); background: #21262d; }
+  #attach:hover { color: var(--accent); background: var(--btn); }
   /* model/effort switcher for the targeted session, left of the paperclip */
   #modelbtn {
     position: absolute; right: 38px; bottom: 5px; z-index: 2;
-    background: #21262d; border: 1px solid var(--border); border-radius: 5px;
+    background: var(--btn); border: 1px solid var(--border); border-radius: 5px;
     color: var(--dim); font: inherit; font-size: 12px; padding: 2px 8px; cursor: pointer; white-space: nowrap;
   }
-  #modelbtn:hover, #modelbtn.open { color: var(--accent); border-color: #58a6ff; }
+  #modelbtn:hover, #modelbtn.open { color: var(--accent); border-color: var(--link); }
   #modelmenu {
     position: absolute; right: 30px; bottom: calc(100% + 6px); z-index: 20;
     min-width: 230px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
@@ -537,11 +571,11 @@
   #modelmenu .mm-sec { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; padding: 4px 4px 0; }
   #modelmenu .mm-row { display: flex; flex-wrap: wrap; gap: 4px; }
   #modelmenu .mm-opt {
-    background: #21262d; border: 1px solid var(--border); border-radius: 5px; color: var(--text);
+    background: var(--btn); border: 1px solid var(--border); border-radius: 5px; color: var(--text);
     font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer;
   }
-  #modelmenu .mm-opt:hover { border-color: #58a6ff; }
-  #modelmenu .mm-opt.cur { border-color: #58a6ff; background: #1f2d3d; color: #58a6ff; font-weight: 700; }
+  #modelmenu .mm-opt:hover { border-color: var(--link); }
+  #modelmenu .mm-opt.cur { border-color: var(--link); background: var(--sel); color: var(--link); font-weight: 700; }
   #modelmenu label { display: flex; gap: 6px; align-items: center; color: var(--dim); font-size: 12px; padding: 0 4px; cursor: pointer; }
   #modelmenu .mm-hint { color: var(--dim); font-size: 11px; padding: 0 4px; }
   #inputbar textarea#prompt {
@@ -564,7 +598,7 @@
     scrollbar-width: none;        /* a scrollbar would shift wrapping vs #mirror */
   }
   #inputbar textarea#prompt::-webkit-scrollbar { display: none; }
-  #inputbar textarea#prompt:focus { border-color: #58a6ff; }
+  #inputbar textarea#prompt:focus { border-color: var(--link); }
   #inputbar textarea#prompt::placeholder { color: var(--dim); }
   #mirror {
     position: absolute;
@@ -601,7 +635,7 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  #suggest .item.sel { background: #21262d; }
+  #suggest .item.sel { background: var(--btn); }
   #suggest .tag { font-size: 12px; }
   #suggest .dim { color: var(--dim); }
 </style>
@@ -635,7 +669,22 @@
       <option value="auto">Auto</option>
       <option value="bypassPermissions">Bypass</option>
     </select>
+    <button id="settings-btn" title="appearance settings">⚙</button>
     <span class="cwd" id="cwd"></span>
+  </div>
+  <div id="settingsmenu" hidden>
+    <div class="sm-sec">Theme</div>
+    <div class="sm-row">
+      <button data-k="theme" data-v="cool">Cool</button>
+      <button data-k="theme" data-v="warm">Warm</button>
+    </div>
+    <div class="sm-sec">Line width</div>
+    <div class="sm-row">
+      <button data-k="colw" data-v="">Full</button>
+      <button data-k="colw" data-v="80">80</button>
+      <button data-k="colw" data-v="100">100</button>
+      <button data-k="colw" data-v="120">120</button>
+    </div>
   </div>
   <div id="launcher" hidden>
     <div class="lcard">
@@ -1149,7 +1198,14 @@ function renderWorker(p, w) {
   let fence = false;
   const parts = [];
   for (const l of w.lines) {
-    if (/^\s*```/.test(l)) { fence = !fence; parts.push(`<div class="line fenceline">${esc(l)}</div>`); continue; }
+    if (/^\s*```/.test(l)) {
+      // a line with a matched pair (```sql ...```) opens and closes on the spot: no toggle,
+      // so one inline fence can't swallow the rest of the conversation as a code block
+      if ((l.match(/```/g) ?? []).length % 2 === 1) fence = !fence;
+      parts.push(`<div class="line fenceline">${esc(l)}</div>`);
+      continue;
+    }
+    if (fence && l.startsWith('> ')) fence = false; // user prompts are outside any fence: a stray ``` left it open
     parts.push(fence ? `<div class="line codeblock">${esc(l) || '&nbsp;'}</div>` : lineHtml(l));
   }
   const html = parts.join('')
@@ -1357,7 +1413,7 @@ setInterval(() => { if ([...leavesOf(tree)].some(l => l.name === '::git')) refre
 
 // git colors each graph lane with ANSI SGR codes (--color=always); map them to the dashboard palette
 const ANSI_COLORS = {
-  31: '#f87171', 32: '#4ade80', 33: '#facc15', 34: '#58a6ff', 35: '#d2a8ff', 36: '#56d4dd', 37: '#e6edf3',
+  31: '#f87171', 32: '#4ade80', 33: '#facc15', 34: 'var(--link)', 35: '#d2a8ff', 36: '#56d4dd', 37: '#e6edf3',
   91: '#ff7b72', 92: '#7ee787', 93: '#f8e16c', 94: '#79c0ff', 95: '#e2c5ff', 96: '#76e3ea', 97: '#f0f6fc',
 };
 const stripAnsi = s => s.replace(/\x1b\[[0-9;]*m/g, '');
@@ -1415,6 +1471,34 @@ document.getElementById('git-btn').addEventListener('click', () => {
   else { gitCache.at = 0; insertWorker({ name: '::git', mult: 0.5 }, lastState?.workers ?? []); }
   saveLayout();
   if (lastState) render(lastState);
+});
+
+// --- appearance settings (⚙): theme + line-width cap, persisted locally ---
+const settings = { theme: 'cool', colw: '' };
+try {
+  settings.theme = localStorage.getItem('skylla.theme') || 'cool';
+  settings.colw = localStorage.getItem('skylla.colw') || '';
+} catch { /* no storage */ }
+const settingsMenu = document.getElementById('settingsmenu');
+function applySettings() {
+  document.body.classList.toggle('warm', settings.theme === 'warm');
+  document.body.style.setProperty('--colw', settings.colw ? settings.colw + 'ch' : 'none');
+  for (const b of settingsMenu.querySelectorAll('button'))
+    b.classList.toggle('cur', settings[b.dataset.k] === b.dataset.v);
+}
+applySettings();
+for (const b of settingsMenu.querySelectorAll('button'))
+  b.addEventListener('click', () => {
+    settings[b.dataset.k] = b.dataset.v;
+    try { localStorage.setItem('skylla.' + (b.dataset.k === 'theme' ? 'theme' : 'colw'), b.dataset.v); } catch { /* no storage */ }
+    applySettings();
+  });
+document.getElementById('settings-btn').addEventListener('click', e => {
+  e.stopPropagation();
+  settingsMenu.hidden = !settingsMenu.hidden;
+});
+document.addEventListener('click', e => {
+  if (!settingsMenu.hidden && !settingsMenu.contains(e.target)) settingsMenu.hidden = true;
 });
 
 const offline = document.getElementById('flag-offline');
