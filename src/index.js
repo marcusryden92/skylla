@@ -607,17 +607,18 @@ function handleUserInput(text) {
     return;
   }
   // Plain-language handoff ("hand off to a fresh agent", "replace yourself"):
-  // do it in code. Models (haiku especially) otherwise reach for their built-in
-  // subagent, which stays inside the same session and never shows on the dashboard.
-  if (target?.proc && looksLikeHandoff(text)) {
-    target.pushLine(`> ${text}`);
-    target.pushLine('[skylla] handoff request detected - fresh session will take over this panel');
-    const named = text.toLowerCase().match(/\b(haiku|sonnet|opus|fable)\b/)?.[1];
-    if (target === state.orchestrator) escalateOrch(`user asked for a handoff: "${text.slice(0, 300)}"`, named ?? currentOrchModel());
-    else { if (named) target.swapTo = named; requestHandoff(target, text); }
-    return rerender();
-  }
+  // the wording is only a hint, never a trigger - a message that merely mentions
+  // a handoff must not replace the session. The model decides; we just remind it
+  // of the real mechanism (models, haiku especially, otherwise reach for their
+  // built-in subagent, which stays inside the session and never shows on the dashboard).
   if (target === state.orchestrator && !state.title) state.title = text.split('\n')[0].slice(0, 140);
+  if (target?.proc && looksLikeHandoff(text)) {
+    const how = target === state.orchestrator
+      ? 'emit @@HANDOFF {"reason":"...","model":"<model, if they named one>"}'
+      : 'reply with a line containing exactly ===HANDOFF_REQUEST===';
+    target.send(`${text}\n\n[skylla] note: this message mentions a handoff. Only if the user is actually asking you to hand off / be replaced by a fresh session, ${how} - do not use a subagent for that. If they are just talking about handoffs, ignore this note and answer normally.`);
+    return;
+  }
   target?.send(text);
 }
 
@@ -853,6 +854,7 @@ function escalateOrch(reason, targetAlias, { assess = false } = {}) {
     o.escalating = false;
     o.pushLine('[skylla] re-issuing pending handoff');
   }
+  o.preEscalation ??= { orchModel, orchRung }; // restored if the user cancels
   let next = null;
   if (targetAlias) {
     next = targetAlias;
@@ -892,6 +894,8 @@ function cancelHandoff(w, why) {
     w.escalating = false;
     w.pendingModel = null;
     w.assessModel = false;
+    // the swap never happened: un-retarget, or the next recycle would silently change model
+    if (w.preEscalation) { ({ orchModel, orchRung } = w.preEscalation); w.preEscalation = null; }
     w.snoozeUntilPct = w.contextPct + 10; // don't re-trigger on the very next turn
   }
   w.handoffFile = null;
@@ -930,6 +934,7 @@ function buildOrchestrator(model) {
       const handoff = o.handoffFile;
       const cb = () => {
         o.escalating = false;
+        o.preEscalation = null;
         o.contextTokens = 0;
         let target = o.pendingModel ?? currentOrchModel();
         const rec = o.assessModel && text.match(/NEXT_MODEL:\s*(haiku|sonnet|opus|fable)\b/i)?.[1]?.toLowerCase();

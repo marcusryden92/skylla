@@ -473,6 +473,7 @@
     background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
     padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12px;
   }
+  #settingsmenu[hidden] { display: none; } /* display:flex above would otherwise beat the hidden attribute */
   #settingsmenu .sm-sec { color: var(--dim); text-transform: uppercase; letter-spacing: 1px; font-size: 10px; }
   #settingsmenu .sm-row { display: flex; gap: 6px; }
   #settingsmenu button {
