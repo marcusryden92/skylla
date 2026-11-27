@@ -198,6 +198,7 @@ if (useTui) {
   // Electron window get it in their URL); full UUID so it can't be brute-forced.
   // a /restart replacement inherits port+token via env so open dashboards just reconnect
   if (process.env.SKYLLA_PORT) port = +process.env.SKYLLA_PORT || port;
+  const isRestart = !!process.env.SKYLLA_PORT; // the existing window reconnects; don't open another
   const token = process.env.SKYLLA_TOKEN || randomUUID().replaceAll('-', '');
   delete process.env.SKYLLA_PORT; // never inherited further: a new-window spawn must get its own
   delete process.env.SKYLLA_TOKEN;
@@ -368,7 +369,7 @@ if (useTui) {
   requestRemote = startTunnel;
   if (useTunnel) startTunnel();
   const srcDir = dirname(fileURLToPath(import.meta.url));
-  try {
+  if (!isRestart) try {
     const electronBin = (await import('electron')).default; // path to electron.exe
     // NOTE: no windowsHide here - it makes the Electron window start invisible
     spawn(electronBin, [join(srcDir, 'electron-main.cjs'), url], { stdio: 'ignore', detached: true }).unref();
