@@ -861,6 +861,24 @@ const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&
 const TOKEN = new URLSearchParams(location.search).get('t');
 const api = p => TOKEN ? p + (p.includes('?') ? '&' : '?') + 't=' + TOKEN : p;
 
+// preferences: saved by the server (localStorage is per port, and ports are random)
+function prefGet(key) {
+  const v = window.__SKYLLA_PREFS?.[key];
+  if (v != null) return v;
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function prefSet(key, value) { // value null removes
+  const prefs = window.__SKYLLA_PREFS ??= {};
+  if (value === null) delete prefs[key]; else prefs[key] = value;
+  try { value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { /* no storage */ }
+  fetch(api('/prefs'), { method: 'POST', body: JSON.stringify({ key, value }) }).catch(() => { /* best effort */ });
+}
+// migration: hand the server any choice only this origin's localStorage knows about
+for (const key of ['skylla.theme', 'skylla.colw', 'skylla.launcherModel', 'skylla.launcherBudget', 'skylla.launcherEffort']) {
+  const v = prefGet(key);
+  if (v != null && window.__SKYLLA_PREFS?.[key] == null) prefSet(key, v);
+}
+
 // PWA wiring (dynamic so the manifest/icon URLs carry the auth token)
 for (const [rel, href] of [['manifest', api('/manifest.json')], ['apple-touch-icon', api('/icon.png')]]) {
   const l = document.createElement('link');
@@ -1590,12 +1608,10 @@ async function closeInstance(i) {
 refreshTabs();
 setInterval(refreshTabs, 15000);
 
-// --- appearance settings (⚙): theme + line-width cap, persisted locally ---
+// --- appearance settings (⚙): theme + line-width cap, persisted via prefs ---
 const settings = { theme: 'cool', colw: '' };
-try {
-  settings.theme = localStorage.getItem('skylla.theme') || 'cool';
-  settings.colw = localStorage.getItem('skylla.colw') || '';
-} catch { /* no storage */ }
+settings.theme = prefGet('skylla.theme') || 'cool';
+settings.colw = prefGet('skylla.colw') || '';
 const settingsMenu = document.getElementById('settingsmenu');
 function applySettings() {
   document.body.classList.toggle('warm', settings.theme === 'warm');
@@ -1607,7 +1623,7 @@ applySettings();
 for (const b of settingsMenu.querySelectorAll('button'))
   b.addEventListener('click', () => {
     settings[b.dataset.k] = b.dataset.v;
-    try { localStorage.setItem('skylla.' + (b.dataset.k === 'theme' ? 'theme' : 'colw'), b.dataset.v); } catch { /* no storage */ }
+    prefSet('skylla.' + (b.dataset.k === 'theme' ? 'theme' : 'colw'), b.dataset.v);
     applySettings();
   });
 document.getElementById('settings-btn').addEventListener('click', e => {
@@ -1775,10 +1791,10 @@ const launcherEl = document.getElementById('launcher');
 const CHAT_PLACEHOLDER = 'message the orchestrator — prefix @w1 or @<session-id> to target a worker · Shift+Enter for a new line';
 let launcherDir = null;
 let launcherModel = 'sonnet';
-try { launcherModel = localStorage.getItem('skylla.launcherModel') || 'sonnet'; } catch { /* no storage */ }
+launcherModel = prefGet('skylla.launcherModel') || 'sonnet';
 function setLauncherModel(m) {
   launcherModel = m;
-  try { localStorage.setItem('skylla.launcherModel', m); } catch { /* no storage */ }
+  prefSet('skylla.launcherModel', m);
   for (const b of document.querySelectorAll('#l-models [data-m]')) b.classList.toggle('sel', b.dataset.m === m);
   if (typeof updateModelBtn === 'function') updateModelBtn();
   if (lastState?.launcher) input.placeholder = 'type your first task and press Enter to start a new run on ' + m;
@@ -1865,7 +1881,7 @@ function updateBudgetHint() {
 }
 budgetInput.addEventListener('input', () => {
   budgetTouched = true;
-  try { localStorage.setItem('skylla.launcherBudget', budgetInput.value); } catch { /* no storage */ }
+  prefSet('skylla.launcherBudget', budgetInput.value);
   updateBudgetHint();
 });
 
@@ -1877,8 +1893,7 @@ function renderLauncher(s) {
   document.querySelector('#titlebar .lbl').style.display = s.launcher ? 'none' : '';
   if (s.launcher && !launcherShown) {
     launcherDir = launcherDir ?? s.cwd;
-    let saved = null;
-    try { saved = localStorage.getItem('skylla.launcherBudget'); } catch { /* no storage */ }
+    const saved = prefGet('skylla.launcherBudget');
     const cur = s.budget == null ? 'unlimited' : String(s.budget);
     budgetInput.value = s.budgetFromArgs ? cur : (saved || cur);
     budgetTouched = false;
@@ -2162,18 +2177,18 @@ const modelMenu = document.getElementById('modelmenu');
 const MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 let launcherEffort = null;
-try { launcherEffort = localStorage.getItem('skylla.launcherEffort') || null; } catch { /* no storage */ }
+launcherEffort = prefGet('skylla.launcherEffort') || null;
 let freshSwitch = false;
 
 // start-card Effort / Mode rows (effort shared with the input-corner switcher)
 function setLauncherEffort(v) {
   launcherEffort = v;
-  try { v ? localStorage.setItem('skylla.launcherEffort', v) : localStorage.removeItem('skylla.launcherEffort'); } catch { /* no storage */ }
+  prefSet('skylla.launcherEffort', v || null);
   for (const b of document.querySelectorAll('#l-efforts [data-e]')) b.classList.toggle('sel', b.dataset.e === v);
 }
 for (const b of document.querySelectorAll('#l-efforts [data-e]'))
   b.addEventListener('click', () => { setLauncherEffort(launcherEffort === b.dataset.e ? null : b.dataset.e); updateModelBtn(); });
-setLauncherEffort(launcherEffort); // initial highlight from localStorage
+setLauncherEffort(launcherEffort); // initial highlight from saved prefs
 
 let launcherMode = null;
 let modeTouched = false; // untouched -> /start sends no mode and a resume keeps its saved one

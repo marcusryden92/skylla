@@ -1,7 +1,8 @@
 // Web dashboard: tiny local HTTP server + SSE state stream, no dependencies.
 // Binds 127.0.0.1 only. The browser tab is a disposable view; the run lives here.
 import { createServer } from 'node:http';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -53,6 +54,31 @@ function snapshot(state) {
     shellLog: (state.shellLog ?? []).slice(-100),
     remoteUrl: state.remoteUrl ?? null,
   };
+}
+
+// dashboard preferences live server-side: each instance has a random port, so the
+// page's localStorage (per origin) starts empty every time
+const prefsFile = () => join(homedir(), '.skylla', 'prefs.json');
+
+function readPrefs() {
+  try {
+    const p = JSON.parse(readFileSync(prefsFile(), 'utf8'));
+    return Object.fromEntries(Object.entries(p ?? {}).filter(([, v]) => typeof v === 'string'));
+  } catch { return {}; }
+}
+
+function writePref(key, value) {
+  if (typeof key !== 'string' || !/^skylla\.[\w.-]{1,64}$/.test(key)) return;
+  if (value !== null && (typeof value !== 'string' || value.length > 2048)) return;
+  const prefs = readPrefs();
+  if (value === null) delete prefs[key]; else prefs[key] = value;
+  try {
+    const file = prefsFile();
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(prefs));
+    renameSync(tmp, file);
+  } catch { /* best effort */ }
 }
 
 export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, onInstances, onQuit, host = '127.0.0.1', port = 0, token = null }) {
@@ -115,6 +141,11 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
     } else if (u.pathname === '/layout' && req.method === 'POST') {
       readBody(req, res, body => {
         try { onLayout?.(JSON.parse(body).tree ?? null); } catch { /* ignore */ }
+        res.writeHead(204).end();
+      });
+    } else if (u.pathname === '/prefs' && req.method === 'POST') {
+      readBody(req, res, body => {
+        try { const { key, value } = JSON.parse(body); writePref(key, value); } catch { /* ignore bad payloads */ }
         res.writeHead(204).end();
       });
     } else if (u.pathname === '/remote' && req.method === 'POST') {
@@ -213,7 +244,11 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       });
     } else {
       // re-read each request so tweaking the html needs no restart
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(readFileSync(htmlPath));
+      // saved prefs ride along in the page; '<' is escaped so no value can close the tag
+      const prefs = JSON.stringify(readPrefs()).replace(/</g, '\\u003c');
+      const html = readFileSync(htmlPath, 'utf8')
+        .replace('<head>', () => `<head>\n<script>window.__SKYLLA_PREFS = ${prefs};</script>`);
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
     }
   });
 
