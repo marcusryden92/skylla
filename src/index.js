@@ -221,6 +221,12 @@ if (useTui) {
       }
       return out.sort((a, b) => a.startedAt - b.startedAt);
     },
+    // folder tab ✕: sessions stay in their hosts; the 'exit' handler drops the registry file
+    onQuit: () => {
+      saveManifest(); // no-op on the start screen
+      setTimeout(() => process.exit(0), 150); // let the HTTP response flush first
+      return { ok: true };
+    },
     // "open folder": new window = fresh skylla instance; current = repoint this one
     onOpenFolder: ({ dir, model, mode, runId }) => {
       if (mode === 'current') return startFromLauncher({ dir, model, action: 'new' });

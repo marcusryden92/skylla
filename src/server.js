@@ -55,7 +55,7 @@ function snapshot(state) {
   };
 }
 
-export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, onInstances, host = '127.0.0.1', port = 0, token = null }) {
+export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, onInstances, onQuit, host = '127.0.0.1', port = 0, token = null }) {
   const htmlPath = join(dirname(fileURLToPath(import.meta.url)), 'web', 'index.html');
   const clients = new Set();
 
@@ -146,6 +146,14 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       // local only: the list carries the other instances' auth tokens
       if (!isLocal) { res.writeHead(403).end('local only'); return; }
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(onInstances?.() ?? []));
+    } else if (u.pathname === '/quit' && req.method === 'POST') {
+      if (!isLocal) { res.writeHead(403).end('local only'); return; }
+      // folder tabs close other instances from a dashboard on another port: let that
+      // local origin read the reply (this endpoint only)
+      const origin = req.headers.origin ?? '';
+      if (/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) res.setHeader('access-control-allow-origin', origin);
+      const out = onQuit?.() ?? { ok: false, text: 'unavailable' };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } else if (u.pathname === '/trust' && req.method === 'GET') {
       const dir = u.searchParams.get('dir') ?? '';
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ trusted: !!isTrusted?.(dir) }));
