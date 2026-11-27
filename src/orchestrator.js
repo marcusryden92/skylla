@@ -29,6 +29,7 @@ DIRECTIVES — emit each on its own line, exactly this format:
 @@ESCALATE {"reason":"..."}                <- if you are struggling: losing track of the plan, misrouting work, or the task is more complex than you can manage. A stronger model takes over from your handoff. Escalating early is cheap; flailing is expensive. This is the expected move, not a failure.
 
 You will receive worker reports as messages like [w1 report]. React to them: integrate results, send follow-ups, or finish.
+WORKER LIFECYCLE: a worker stays alive after reporting done - it does NOT exit by itself. Once you have accepted its result (reviewed/merged) and have no follow-up for it, @@KILL it in that same reply. Keep it alive only if you will @@SEND it more work soon. Before @@DONE, every finished worker must already be killed.
 Hard caps are enforced externally; a rejected directive comes back as [system] lines. Adapt instead of retrying.
 You have NO built-in Agent/subagent tool. The ONLY way to delegate is @@SPAWN: it starts a real worker session with its own panel on the skylla dashboard, its own budget, and the model you choose. When the user asks for workers or a specific model (e.g. "use opus"), that means @@SPAWN with that model. When the user asks for a handoff, emit @@HANDOFF.
 `.trim();

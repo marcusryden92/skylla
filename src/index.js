@@ -809,7 +809,7 @@ function wireWorker(w) {
     if (text.includes('===TASK_DONE===')) {
       if (w.recyclePending) return requestHandoff(w);
       w.lastReport = text.replace('===TASK_DONE===', '').trim().slice(-1500);
-      state.orchestrator?.send(`[${w.name} report] done (cost $${w.cost.toFixed(2)}):\n${w.lastReport}`);
+      state.orchestrator?.send(`[${w.name} report] done (cost $${w.cost.toFixed(2)}):\n${w.lastReport}\n\n[system] ${w.name} is still alive. Once you accept this result and have no follow-up for it, @@KILL it.`);
     }
   });
   w.on('result', () => {
