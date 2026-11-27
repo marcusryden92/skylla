@@ -662,6 +662,7 @@
     <button id="shell-btn" title="toggle the shared shell console tile">Shell</button>
     <button id="git-btn" title="toggle a read-only git history tile">Git</button>
     <button id="resume-btn" title="resume this folder's latest run in a new window">Resume</button>
+    <button id="restart-btn" title="restart the skylla backend; sessions keep running in their hosts">Restart</button>
     <button id="remote-btn" title="expose this dashboard over the internet (cloudflared tunnel)">Remote</button>
     <button id="qr-btn" hidden title="scan with your phone to open the dashboard">QR</button>
     <span class="lbl">Orch</span>
@@ -1432,6 +1433,9 @@ function renderShell(p, s) {
     if (first || nearBottom) body.scrollTop = body.scrollHeight;
   }
 }
+
+document.getElementById('restart-btn').addEventListener('click', () =>
+  fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: '/restart' }) }));
 
 document.getElementById('shell-btn').addEventListener('click', () => {
   if ([...leavesOf(tree)].some(l => l.name === '::shell')) tree = removeLeaf(tree, '::shell');

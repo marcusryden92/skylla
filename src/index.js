@@ -174,6 +174,7 @@ function saveManifest() {
 let rerender = () => {};
 let writeInstanceReg = () => {}; // no-op in TUI mode
 let requestRemote = () => ({ ok: false, text: 'remote is only available in the dashboard (web) mode' });
+let requestRestart = () => state.orchestrator?.pushLine('[skylla] /restart is a dashboard feature (sessions survive it thanks to their hosts)');
 if (useTui) {
   const React = (await import('react')).default;
   const { render } = await import('ink');
@@ -194,8 +195,12 @@ if (useTui) {
     console.log('cloudflared not found - remote limited to your Wi-Fi. For internet access: winget install Cloudflare.cloudflared');
   }
   // token always exists and is required on every request (the dashboard and
-  // Electron window get it in their URL); full UUID so it can't be brute-forced
-  const token = randomUUID().replaceAll('-', '');
+  // Electron window get it in their URL); full UUID so it can't be brute-forced.
+  // a /restart replacement inherits port+token via env so open dashboards just reconnect
+  if (process.env.SKYLLA_PORT) port = +process.env.SKYLLA_PORT || port;
+  const token = process.env.SKYLLA_TOKEN || randomUUID().replaceAll('-', '');
+  delete process.env.SKYLLA_PORT; // never inherited further: a new-window spawn must get its own
+  delete process.env.SKYLLA_TOKEN;
   const { broadcast, url } = await startServer({
     state,
     host,
@@ -319,6 +324,19 @@ if (useTui) {
   };
   writeInstanceReg();
   process.on('exit', () => { try { unlinkSync(regFile); } catch {} });
+
+  // /restart: spawn a replacement on the same port+token and exit; sessions stay
+  // in their hosts, the replacement reattaches, open dashboards just reconnect
+  requestRestart = () => {
+    if (state.launcher) return { ok: false, text: 'nothing to restart yet - start or resume a run first' };
+    saveManifest();
+    spawn(process.execPath, [fileURLToPath(import.meta.url), '-C', cwd, 'resume', runId], {
+      detached: true, stdio: 'ignore',
+      env: { ...process.env, SKYLLA_PORT: String(dashPort), SKYLLA_TOKEN: token },
+    }).unref();
+    setTimeout(() => process.exit(0), 150); // let the HTTP response flush first
+    return { ok: true, text: 'restarting - sessions stay warm in their hosts' };
+  };
 
   // internet tunnel: also startable mid-run from the dashboard's Remote button
   let cfProc = null;
@@ -530,6 +548,11 @@ function handleUserInput(text) {
       target.setEffort(level);
       saveManifest();
     }
+    return rerender();
+  }
+  if (/^\/restart\s*$/.test(text)) {
+    const r = requestRestart();
+    if (r?.text) state.orchestrator?.pushLine(`[skylla] ${r.text}`);
     return rerender();
   }
   const pm = text.match(/^\/mode(?:\s+(\S+))?\s*$/);

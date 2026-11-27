@@ -220,6 +220,12 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
   };
 
   return new Promise(done => {
+    // a /restart replacement reuses its predecessor's port, which frees on its exit
+    let tries = 0;
+    srv.on('error', e => {
+      if (e.code === 'EADDRINUSE' && port && tries++ < 25) setTimeout(() => srv.listen(port, host), 200);
+      else throw e;
+    });
     srv.listen(port, host, () => {
       const shownHost = host === '0.0.0.0' ? '127.0.0.1' : host;
       const t = token ? `/?t=${token}` : '';
