@@ -668,6 +668,13 @@
 </style>
 </head>
 <body>
+<script>
+  // apply the saved theme before first paint (the main script runs much later)
+  try {
+    const p = window.__SKYLLA_PREFS || {};
+    if ((p['skylla.theme'] || localStorage.getItem('skylla.theme')) === 'warm') document.body.classList.add('warm');
+  } catch { /* defaults */ }
+</script>
   <div id="titlebar">
     <svg class="logo" viewBox="0 0 1000 1000" fill="none" aria-hidden="true">
       <circle cx="500" cy="500" r="500" fill="#161616"/>
@@ -1615,6 +1622,7 @@ settings.colw = prefGet('skylla.colw') || '';
 const settingsMenu = document.getElementById('settingsmenu');
 function applySettings() {
   document.body.classList.toggle('warm', settings.theme === 'warm');
+  window.skylla?.setTheme?.(settings.theme); // Electron: native caption buttons follow
   document.body.style.setProperty('--colw', settings.colw ? settings.colw + 'ch' : 'none');
   for (const b of settingsMenu.querySelectorAll('button'))
     b.classList.toggle('cur', settings[b.dataset.k] === b.dataset.v);
