@@ -438,9 +438,16 @@ export class Worker extends EventEmitter {
     } catch { return; }
     const tools = new Map();
     const out = [];
+    let ctx = null;
     for (const line of text.split('\n')) {
       if (!line.startsWith('{')) continue;
       let e; try { e = JSON.parse(line); } catch { continue; }
+      // restore the context meter from the last reply's usage (as onEvent does live)
+      if (e.type === 'system' && e.subtype === 'compact_boundary') ctx = 0;
+      if (e.type === 'assistant' && !e.isSidechain && e.message?.usage) {
+        const u = e.message.usage;
+        ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+      }
       if ((e.type !== 'user' && e.type !== 'assistant') || e.isSidechain || e.isMeta) continue;
       const content = e.message?.content;
       // harness-internal user turns (<task-notification>, <system-reminder>, ...) aren't the user's words
@@ -458,6 +465,7 @@ export class Worker extends EventEmitter {
         }
       }
     }
+    if (ctx !== null && !this.contextTokens) this.contextTokens = ctx;
     if (!out.length) return;
     this.pushLine(`--- history · session ${sessionId.slice(0, 8)} ---`);
     for (const l of out.slice(-190)) this.pushLine(l);
