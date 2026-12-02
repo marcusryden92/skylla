@@ -1,110 +1,35 @@
 // Web dashboard: tiny local HTTP server + SSE state stream, no dependencies.
 // Binds 127.0.0.1 only. The browser tab is a disposable view; the run lives here.
 import { createServer } from 'node:http';
-import { readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { resolvePricing, multiplier } from './pricing.js';
+import { snapshot } from './util/snapshot.js';
+import { readPrefs, writePref } from './util/prefs.js';
+import { readBody, sendJson } from './util/http.js';
 
 const requireCjs = createRequire(import.meta.url);
 
-function serializeWorker(w) {
-  if (!w) return null;
-  return {
-    name: w.name,
-    model: w.model,
-    color: w.color,
-    status: w.status,
-    stalled: !!w.stallFlagged,
-    cost: w.cost,
-    contextPct: w.contextPct,
-    burn: w.burnPerMin,
-    generation: w.generation,
-    sessions: w.sessionIds ?? [],
-    effort: w.effort ?? null,
-    perm: w.permRequests?.[0]
-      ? { tool: w.permRequests[0].tool, detail: JSON.stringify(w.permRequests[0].input ?? {}).slice(0, 160), more: w.permRequests.length - 1 }
-      : null,
-    lines: w.lines.slice(-300), // broadcast tail only; deep history comes from /lines on demand
-    label: resolvePricing(w.model)?.label ?? w.model ?? '?',
-    mult: multiplier(w.model),
-    mode: w.effectiveMode ?? null,
-    wantMode: w.permissionMode ?? null,
-  };
-}
-
-function snapshot(state) {
-  return {
-    orchestrator: serializeWorker(state.orchestrator),
-    workers: state.workers.map(serializeWorker),
-    budget: Number.isFinite(state.budget) ? state.budget : null, // null = unlimited
-    weekUsd: state.weekUsd,
-    done: state.done,
-    maxWorkers: state.maxWorkers,
-    cwd: state.cwd,
-    permMode: state.permMode ?? 'acceptEdits',
-    launcher: !!state.launcher,
-    budgetFromArgs: !!state.budgetFromArgs,
-    layout: state.layout ?? null,
-    planUsage: state.planUsage ?? null,
-    pendingPlan: state.pendingPlan ?? null,
-    planApproved: !!state.planApproved,
-    shellLog: (state.shellLog ?? []).slice(-100),
-    remoteUrl: state.remoteUrl ?? null,
-  };
-}
-
-// dashboard preferences live server-side: each instance has a random port, so the
-// page's localStorage (per origin) starts empty every time
-const prefsFile = () => join(homedir(), '.skylla', 'prefs.json');
-
-function readPrefs() {
-  try {
-    const p = JSON.parse(readFileSync(prefsFile(), 'utf8'));
-    return Object.fromEntries(Object.entries(p ?? {}).filter(([, v]) => typeof v === 'string'));
-  } catch { return {}; }
-}
-
-function writePref(key, value) {
-  if (typeof key !== 'string' || !/^skylla\.[\w.-]{1,64}$/.test(key)) return;
-  if (value !== null && (typeof value !== 'string' || value.length > 2048)) return;
-  const prefs = readPrefs();
-  if (value === null) delete prefs[key]; else prefs[key] = value;
-  try {
-    const file = prefsFile();
-    mkdirSync(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(prefs));
-    renameSync(tmp, file);
-  } catch { /* best effort */ }
-}
-
 export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, onInstances, onQuit, host = '127.0.0.1', port = 0, token = null }) {
-  const htmlPath = join(dirname(fileURLToPath(import.meta.url)), 'web', 'index.html');
+  // the dashboard UI: index.html plus the stylesheet and ES modules it loads
+  const webDir = join(dirname(fileURLToPath(import.meta.url)), 'web');
+  const htmlPath = join(webDir, 'index.html');
+  const ASSET_TYPES = { js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
   const clients = new Set();
 
-  // UI hot reload: snapshots carry index.html's mtime; clients reload themselves
-  // when it changes (the page is re-served per request, only the backend needs restarts)
+  // UI hot reload: snapshots carry the newest mtime among the UI files; clients reload
+  // themselves when it changes (files are re-read per request, only the backend needs restarts)
   let uiStat = { at: 0, v: 0 };
   const uiVersion = () => {
     if (Date.now() - uiStat.at > 2000) {
-      try { uiStat = { at: Date.now(), v: statSync(htmlPath).mtimeMs }; } catch { uiStat.at = Date.now(); }
+      try {
+        uiStat = { at: Date.now(), v: Math.max(...readdirSync(webDir).map(f => statSync(join(webDir, f)).mtimeMs)) };
+      } catch { uiStat.at = Date.now(); }
     }
     return uiStat.v;
   };
   const snap = () => ({ ...snapshot(state), uiVersion: uiVersion() });
-
-  // accumulate a JSON body with a 1MB cap so a hostile POST can't exhaust the heap
-  const readBody = (req, res, cb) => {
-    let body = '';
-    req.on('data', c => {
-      body += c;
-      if (body.length > 1024 * 1024) { res.writeHead(413).end(); req.destroy(); }
-    });
-    req.on('end', () => cb(body));
-  };
 
   const srv = createServer((req, res) => {
     const u = new URL(req.url, 'http://localhost');
@@ -112,6 +37,17 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
     // come from any webpage in the user's browser (CSRF), not just our own UIs.
     // The dashboard, Electron window, and PWA all carry ?t= in their URL.
     const isLocal = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+    // The one exception: the UI's own stylesheet and modules. They are static code with
+    // no run data, and a module's relative imports cannot carry ?t= along.
+    const asset = req.method === 'GET' && /^\/([\w-]+\.(js|css))$/.exec(u.pathname);
+    if (asset) {
+      let file = null;
+      try { file = readFileSync(join(webDir, asset[1])); } catch { /* not a UI file: fall through to the routes below */ }
+      if (file) {
+        res.writeHead(200, { 'content-type': ASSET_TYPES[asset[2]], 'cache-control': 'no-cache' }).end(file);
+        return;
+      }
+    }
     if (token && u.searchParams.get('t') !== token) {
       res.writeHead(401).end('unauthorized');
       return;
@@ -150,7 +86,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       });
     } else if (u.pathname === '/remote' && req.method === 'POST') {
       const out = onRemote?.() ?? { ok: false, text: 'unavailable' };
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+      sendJson(res, out);
     } else if (u.pathname === '/qrlib.js') {
       res.writeHead(200, { 'content-type': 'application/javascript' })
         .end(readFileSync(requireCjs.resolve('qrcode-generator')));
@@ -168,15 +104,15 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
     } else if (u.pathname === '/lines' && req.method === 'GET') {
       // a session's full line buffer, for scrollback past the broadcast tail
       const out = onLines?.(u.searchParams.get('name') ?? '') ?? { ok: false, lines: [] };
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+      sendJson(res, out);
     } else if (u.pathname === '/gittree' && req.method === 'GET') {
       // read-only history for the dashboard's git tile
-      const send = out => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out ?? { ok: false, text: 'unavailable' }));
+      const send = out => sendJson(res, out ?? { ok: false, text: 'unavailable' });
       if (onGitTree) onGitTree(send); else send(null);
     } else if (u.pathname === '/instances' && req.method === 'GET') {
       // local only: the list carries the other instances' auth tokens
       if (!isLocal) { res.writeHead(403).end('local only'); return; }
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(onInstances?.() ?? []));
+      sendJson(res, onInstances?.() ?? []);
     } else if (u.pathname === '/quit' && req.method === 'POST') {
       if (!isLocal) { res.writeHead(403).end('local only'); return; }
       // folder tabs close other instances from a dashboard on another port: let that
@@ -184,10 +120,10 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       const origin = req.headers.origin ?? '';
       if (/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) res.setHeader('access-control-allow-origin', origin);
       const out = onQuit?.() ?? { ok: false, text: 'unavailable' };
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+      sendJson(res, out);
     } else if (u.pathname === '/trust' && req.method === 'GET') {
       const dir = u.searchParams.get('dir') ?? '';
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ trusted: !!isTrusted?.(dir) }));
+      sendJson(res, { trusted: !!isTrusted?.(dir) });
     } else if (u.pathname === '/trust' && req.method === 'POST') {
       // local clients only: trusting a directory grants its .claude/settings.json
       // permission overrides, too much power for a remote (even tokened) client
@@ -195,7 +131,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       readBody(req, res, body => {
         let out = { trusted: false };
         try { out = onTrust?.(String(JSON.parse(body).dir ?? '')) ?? out; } catch { /* unreadable config */ }
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+        sendJson(res, out);
       });
     } else if (u.pathname === '/start' && req.method === 'POST') {
       // start screen: new run or resume, in this or another folder
@@ -215,19 +151,19 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
               : Number.isFinite(+budget) && +budget >= 0 && budget !== null && budget !== '' ? +budget : null,
           }) ?? { ok: false, text: 'unavailable' };
         } catch (e) { out = { ok: false, text: String(e.message ?? e) }; }
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+        sendJson(res, out);
       });
     } else if (u.pathname === '/runs') {
       const out = onListRuns?.(u.searchParams.get('dir') ?? '') ?? [];
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+      sendJson(res, out);
     } else if (u.pathname === '/diff' || u.pathname === '/transcript') {
       const fn = u.pathname === '/diff' ? onDiff : onTranscript;
       const out = fn?.(u.searchParams.get('name') ?? '') ?? { ok: false, text: 'unavailable' };
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+      sendJson(res, out);
     } else if ((u.pathname === '/merge' || u.pathname === '/discard') && req.method === 'POST') {
       const fn = u.pathname === '/merge' ? onMerge : onDiscard;
       const out = fn?.(u.searchParams.get('name') ?? '') ?? { ok: false, text: 'unavailable' };
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+      sendJson(res, out);
     } else if (u.pathname === '/upload' && req.method === 'POST') {
       const name = (u.searchParams.get('name') || 'upload.bin').replace(/[^\w.\- ()]/g, '_').slice(0, 120);
       const target = u.searchParams.get('target') || '';

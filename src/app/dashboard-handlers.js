@@ -1,0 +1,86 @@
+// What the dashboard's HTTP endpoints do: the on* callbacks handed to server.js.
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { isTrusted, trustDir } from '../trust.js';
+import { listRuns } from '../runs.js';
+import { listInstances } from '../util/instances.js';
+import { branchDiff, mergeBranch, discardBranch, gitGraph } from '../util/git.js';
+import { readTranscript } from '../util/transcript.js';
+import { state, ctx, layoutFile, saveManifest, sessionByName, sysToOrch } from './context.js';
+import { handleUserInput } from './commands.js';
+import { startFromLauncher } from './launch.js';
+
+// another skylla process, detached from this one (new window, /restart replacement)
+export function spawnSelf(args, opts = {}) {
+  spawn(process.execPath, [ctx.entry, ...args], { detached: true, stdio: 'ignore', ...opts }).unref();
+}
+
+export const handlers = {
+  onInput: handleUserInput,
+  onStart: opts => startFromLauncher(opts),
+  onInstances: listInstances,
+  // folder tab ✕: sessions stay in their hosts; the 'exit' handler drops the registry file
+  onQuit: () => {
+    saveManifest(); // no-op on the start screen
+    setTimeout(() => process.exit(0), 150); // let the HTTP response flush first
+    return { ok: true };
+  },
+  // "open folder": new window = fresh skylla instance; current = repoint this one
+  onOpenFolder: ({ dir, model, mode, runId }) => {
+    if (mode === 'current') return startFromLauncher({ dir, model, action: 'new' });
+    if (mode === 'resume' && existsSync(join(resolve(dir), '.skylla', 'runs'))) {
+      // resume a run (specific or latest) in a new window via the CLI resume path
+      spawnSelf(['-C', dir, '--mode', state.permMode, 'resume', ...(runId ? [runId] : [])]);
+      return;
+    }
+    spawnSelf(['-C', dir, '--mode', state.permMode, '--orch-model', model ?? ctx.orchModel]);
+  },
+  onRemote: () => ctx.requestRemote(),
+  onLines: name => {
+    const w = sessionByName(name);
+    return w ? { ok: true, lines: w.lines } : { ok: false, lines: [] };
+  },
+  // read-only history for the ::git tile
+  onGitTree: cb => gitGraph(state.cwd, cb),
+  onTrust: dir => ({ trusted: trustDir(dir || state.cwd) }),
+  isTrusted: dir => isTrusted(dir || state.cwd),
+  onListRuns: dir => listRuns(join(resolve(dir || state.cwd), '.skylla', 'runs')),
+  // --- diff review: worktree workers only ---
+  onDiff: name => {
+    const w = state.workers.find(x => x.name === name);
+    if (!w || w.cwd === state.cwd) return { ok: false, text: 'no worktree branch for this worker (spawned without "worktree":true)' };
+    return branchDiff(state.cwd, name);
+  },
+  onMerge: name => {
+    const r = mergeBranch(state.cwd, name);
+    sysToOrch(r.ok
+      ? `User merged skylla/${name} into the main working tree via the dashboard.`
+      : `User tried to merge skylla/${name} but it CONFLICTED and was aborted. Resolve it or assign a worker to.`);
+    return r;
+  },
+  onDiscard: name => {
+    const r = discardBranch(state.cwd, name);
+    if (r.ok) sysToOrch(`User discarded branch skylla/${name} via the dashboard.`);
+    return r;
+  },
+  // --- full transcript from the session jsonl on disk ---
+  onTranscript: name => {
+    const w = sessionByName(name);
+    if (!w) return { ok: false, text: 'unknown session' };
+    const text = readTranscript(w.cwd, w.sessionIds);
+    return text === null ? { ok: false, text: 'transcript file not found' } : { ok: true, text };
+  },
+  onLayout: tree => {
+    state.layout = tree;
+    try { writeFileSync(layoutFile(), JSON.stringify(tree)); } catch { /* disk hiccup, layout stays in memory */ }
+  },
+  onUpload: (target, name, buf) => {
+    const dir = join(state.runDir, 'uploads');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${Date.now()}-${name}`);
+    writeFileSync(file, buf);
+    const t = [state.orchestrator, ...state.workers].find(w => w?.name === target) ?? state.orchestrator;
+    t?.send(`The user uploaded a file for you: "${file}". Read it and use it as context for the current task.`);
+  },
+};

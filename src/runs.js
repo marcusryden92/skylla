@@ -3,7 +3,10 @@
 // whichever run happened to be started last.
 import { existsSync, readdirSync, readFileSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { transcriptFile } from './util/transcript.js';
+
+// run ids are start timestamps, e.g. 2026-11-25T00-26-33
+export const newRunId = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
 const clean = s => String(s).replace(/[*#>`_]/g, '').replace(/\s+/g, ' ').trim();
 const firstLine = text => (String(text).split('\n').map(clean).find(l => l.length > 3) ?? '').slice(0, 140);
@@ -15,7 +18,7 @@ const AUTOMATED = /^(No initial task given|\[system\]|\[w\d+ report\]|You are (r
 // transcript (runs from before titles were recorded in the manifest).
 function firstUserMessage(cwd, sessionId) {
   if (!cwd || !sessionId) return '';
-  const file = join(homedir(), '.claude', 'projects', String(cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+  const file = transcriptFile(cwd, sessionId);
   if (!existsSync(file)) return '';
   // only the head is needed; transcripts can be many MB
   const buf = Buffer.alloc(256 * 1024);

@@ -1,0 +1,114 @@
+// Starting and resuming runs: from the command line, the start screen, or "open folder".
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { MODEL_ALIASES } from '../orchestrator.js';
+import { normDir } from '../trust.js';
+import { listRuns, newRunId } from '../runs.js';
+import { parseBudget } from '../util/budget.js';
+import { ORCH_LADDER, modelAlias } from '../util/models.js';
+import { pidAlive, readJson } from '../util/sys.js';
+import { state, ctx, rerender, loadLayout, prepareRunDir, totalCost } from './context.js';
+import { newWorker, wireWorker } from './workers.js';
+import { currentOrchModel, buildOrchestrator, startOrchestrator } from './orch.js';
+
+// Start screen / Open Folder "this window": tear down whatever runs here, then
+// either start a new run (model of choice) or resume one, in any folder.
+//   action 'new'    -> fresh run, orchestrator on `model` (haiku|sonnet|opus|fable|auto), optional first task
+//   action 'resume' -> run `runId` in that folder, or its latest when omitted
+// budget: cap for this run; on resume it only overrides the saved one when given
+export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget, action = 'new', runId: pickRun, task: firstTask } = {}) {
+  const nextCwd = normDir(dir || state.cwd);
+  let manifest = null, resumeId = null;
+  if (action === 'resume') {
+    const runsDir = join(nextCwd, '.skylla', 'runs');
+    const runs = listRuns(runsDir).map(r => r.id);
+    resumeId = pickRun && runs.includes(pickRun) ? pickRun : runs[0]; // default: most recently active
+    if (!resumeId) return { ok: false, text: 'no runs to resume in this folder' };
+    try { manifest = JSON.parse(readFileSync(join(runsDir, resumeId, 'manifest.json'), 'utf8')); }
+    catch { return { ok: false, text: `run ${resumeId} has an unreadable manifest` }; }
+  }
+
+  for (const w of [state.orchestrator, ...state.workers]) { w?.removeAllListeners(); w?.kill(); }
+  state.workers = [];
+  state.retired = [];
+  state.orchestrator = null;
+  state.done = false;
+  state.pendingPlan = null;
+  state.planApproved = false;
+  state.shellLog = [];
+  state.title = null;
+  state.cwd = nextCwd;
+  ctx.writeInstanceReg();
+  loadLayout();
+  if (mode) state.permMode = mode; // explicit start-screen pick; set before sessions launch
+
+  if (manifest) {
+    ctx.runId = resumeId;
+    if (pickBudget != null) state.budget = pickBudget;
+    else if (!ctx.cli.budgetFromArgs) state.budget = parseBudget(manifest.budget) ?? state.budget;
+    state.perWorkerBudget = state.budget / 2;
+  } else {
+    if (model) { ctx.orchModel = model; ctx.orchRung = 0; }
+    if (pickBudget != null) { state.budget = pickBudget; state.perWorkerBudget = pickBudget / 2; }
+    ctx.runId = newRunId();
+  }
+  state.runDir = join(state.cwd, '.skylla', 'runs', ctx.runId);
+  prepareRunDir();
+  state.launcher = false;
+  if (manifest) {
+    resumeRun(manifest, { keepMode: !!mode });
+  } else {
+    ctx.weeklyCounted = 0; // new run starts from zero spend
+    ctx.task = firstTask?.trim() || null;
+    startOrchestrator(effort);
+  }
+  rerender();
+  return { ok: true };
+}
+
+// a session host that outlived the previous skylla: its meta file, if the host pid is alive
+function liveHost(name) {
+  if (ctx.cli.directMode) return null;
+  const meta = readJson(join(state.runDir, 'hosts', `${name}.meta.json`));
+  return meta && pidAlive(meta.pid) ? meta : null;
+}
+
+export function resumeRun(m, { keepMode = false } = {}) {
+  state.title = m.title ?? null;
+  if (!ctx.cli.permModeFromArgs && !keepMode && m.permMode) state.permMode = m.permMode;
+  // restore the auto-ladder rung from the model the orchestrator had reached
+  if (ctx.orchModel === 'auto' && m.orchestrator?.model) {
+    const rung = ORCH_LADDER.indexOf(modelAlias(m.orchestrator.model));
+    if (rung >= 0) ctx.orchRung = rung;
+  }
+  // reattach workers idle: their sessions remember everything, but the
+  // orchestrator decides who actually continues (no uncontrolled restart burst)
+  for (const mw of m.workers ?? []) {
+    if (mw.retired) { state.retired.push(mw); continue; } // keep cost, no panel
+    const w = newWorker({ name: mw.name, model: mw.model, cwd: mw.cwd ?? state.cwd, color: mw.color });
+    w.effort = mw.effort;
+    w.cost = mw.cost ?? 0;
+    w.generation = mw.generation ?? 1;
+    w.sessionIds = mw.sessions ?? [];
+    wireWorker(w);
+    state.workers.push(w);
+    const live = liveHost(w.name);
+    try { if (live) w.attach(live); else w.resume(); }
+    catch (e) { w.status = 'error'; w.pushLine(`[skylla] resume failed: ${e.message}`); }
+  }
+  const o = buildOrchestrator(m.orchestrator?.model ?? (MODEL_ALIASES[currentOrchModel()] ?? currentOrchModel()));
+  o.cost = m.orchestrator?.cost ?? 0;
+  o.sessionIds = m.orchestrator?.sessions ?? [];
+  o.effort = m.orchestrator?.effort;
+  o.generation = o.sessionIds.length;
+  state.planApproved = true; // a resumed run was already mid-flight; don't re-gate existing work
+  ctx.weeklyCounted = totalCost(); // rehydrated spend is already in the weekly tally
+  const liveOrch = o.sessionIds.length && liveHost(o.name);
+  if (liveOrch) {
+    o.attach(liveOrch); // still running warm in its host: nothing to replay
+  } else if (o.sessionIds.length) {
+    o.resume('[system] skylla was restarted and this run resumed. Workers are reattached but idle; any that died mid-task did not finish. Re-sync: review state, @@SEND continuation prompts to workers that should proceed, respawn from handoffs if a session is broken, or wrap up.');
+  } else {
+    startOrchestrator();
+  }
+}

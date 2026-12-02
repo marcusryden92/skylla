@@ -1,20 +1,20 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { writeFileSync, readFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { contextLimitFor } from './pricing.js';
 import { resolveClaudeCommand } from './claude-bin.js';
+import { pidAlive, readJson as readMeta, writePromptFile } from './util/sys.js';
+import { usageTokens, toolResultText, shellPreview, summarizeInput } from './util/stream.js';
+import { readHistory } from './util/transcript.js';
 
 const CLAUDE = resolveClaudeCommand();
 const HOST_JS = fileURLToPath(new URL('./host.js', import.meta.url));
-
-const pidAlive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-const readMeta = file => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 
 // Panel colors cycle; a worker keeps its color across recycles (continuity).
 export const COLORS = ['cyan', 'green', 'yellow', 'magenta', 'blue', 'red'];
@@ -123,13 +123,7 @@ export class Worker extends EventEmitter {
     } else {
       // shell fallback: cmd.exe cuts arguments at the first newline, so the
       // system prompt goes in a file and every remaining arg is single-line
-      if (this.systemPrompt) {
-        const dir = join(tmpdir(), 'skylla-prompts');
-        mkdirSync(dir, { recursive: true });
-        const file = join(dir, `${this.name}-${process.pid}.md`);
-        writeFileSync(file, this.systemPrompt);
-        args.push('--append-system-prompt-file', file);
-      }
+      if (this.systemPrompt) args.push('--append-system-prompt-file', writePromptFile(this.name, this.systemPrompt));
       // cmd.exe quoting: embedded quotes become "" so no arg can break out of its quotes
       this.proc = spawn('claude', args.map(a => `"${String(a).replace(/"/g, '""')}"`), { cwd: this.cwd, shell: true, windowsHide: true, env });
     }
@@ -163,11 +157,7 @@ export class Worker extends EventEmitter {
       args = [...CLAUDE.pre, ...args];
     } else if (this.systemPrompt) {
       // host falls back to a cmd.exe spawn: multi-line args must go via a file
-      const dir = join(tmpdir(), 'skylla-prompts');
-      mkdirSync(dir, { recursive: true });
-      const file = join(dir, `${this.name}-${process.pid}.md`);
-      writeFileSync(file, this.systemPrompt);
-      args.push('--append-system-prompt-file', file);
+      args.push('--append-system-prompt-file', writePromptFile(this.name, this.systemPrompt));
     }
     mkdirSync(this.hostsDir, { recursive: true });
     const cfgFile = join(this.hostsDir, `${this.name}.json`);
@@ -327,12 +317,7 @@ export class Worker extends EventEmitter {
       this.model = ev.model ?? this.model;
     } else if (ev.type === 'assistant') {
       const msg = ev.message;
-      if (msg?.usage) {
-        this.contextTokens =
-          (msg.usage.input_tokens ?? 0) +
-          (msg.usage.cache_read_input_tokens ?? 0) +
-          (msg.usage.cache_creation_input_tokens ?? 0);
-      }
+      if (msg?.usage) this.contextTokens = usageTokens(msg.usage);
       for (const block of msg?.content ?? []) {
         if (block.type === 'text' && block.text) {
           for (const l of block.text.split('\n')) this.pushLine(l);
@@ -349,10 +334,8 @@ export class Worker extends EventEmitter {
         if (block?.type !== 'tool_result') continue;
         const meta = this.toolUses?.get(block.tool_use_id);
         if (!meta || meta.name !== 'Bash') continue;
-        const out = (typeof block.content === 'string'
-          ? block.content
-          : (block.content ?? []).map(c => c.text ?? '').join('\n')).trim();
-        if (out) this.pushLine(`⇠ ${out.split('\n').slice(0, 2).join(' · ').slice(0, 160)}`);
+        const out = toolResultText(block);
+        if (out) this.pushLine(shellPreview(out));
         this.emit('shell', { cmd: meta.cmd ?? '', out });
       }
     } else if (ev.type === 'control_response' && this.modeRequests?.has(ev.response?.request_id)) {
@@ -421,54 +404,14 @@ export class Worker extends EventEmitter {
     this.emit('update');
   }
 
-  // Rebuild panel lines from Claude's transcript (~/.claude/projects/<cwd>/<id>.jsonl),
-  // in the same format the live stream produces. Only the tail is read.
+  // Replay the session's saved transcript into the panel (see util/transcript.js).
   loadHistory(sessionId) {
-    const file = join(homedir(), '.claude', 'projects', String(this.cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
-    if (!existsSync(file)) return;
-    let text = '';
-    try {
-      const size = statSync(file).size;
-      const len = Math.min(size, 4 * 1024 * 1024);
-      const buf = Buffer.alloc(len);
-      const fd = openSync(file, 'r');
-      try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
-      text = buf.toString('utf8');
-      if (len < size) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line
-    } catch { return; }
-    const tools = new Map();
-    const out = [];
-    let ctx = null;
-    for (const line of text.split('\n')) {
-      if (!line.startsWith('{')) continue;
-      let e; try { e = JSON.parse(line); } catch { continue; }
-      // restore the context meter from the last reply's usage (as onEvent does live)
-      if (e.type === 'system' && e.subtype === 'compact_boundary') ctx = 0;
-      if (e.type === 'assistant' && !e.isSidechain && e.message?.usage) {
-        const u = e.message.usage;
-        ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-      }
-      if ((e.type !== 'user' && e.type !== 'assistant') || e.isSidechain || e.isMeta) continue;
-      const content = e.message?.content;
-      // harness-internal user turns (<task-notification>, <system-reminder>, ...) aren't the user's words
-      const internal = t => /^\s*<[a-z-]+>/.test(t);
-      if (typeof content === 'string') { if (e.type === 'user' && !internal(content)) out.push(`> ${content}`); continue; }
-      for (const b of content ?? []) {
-        if (e.type === 'assistant' && b.type === 'text' && b.text) out.push(...b.text.split('\n'));
-        else if (e.type === 'assistant' && b.type === 'tool_use') {
-          out.push(`[${b.name}] ${summarizeInput(b.input, this.cwd)}`);
-          tools.set(b.id, b.name);
-        } else if (e.type === 'user' && b.type === 'text' && b.text && !internal(b.text)) out.push(`> ${b.text}`);
-        else if (e.type === 'user' && b.type === 'tool_result' && /^(Bash|PowerShell)$/.test(tools.get(b.tool_use_id) ?? '')) {
-          const r = (typeof b.content === 'string' ? b.content : (b.content ?? []).map(c => c.text ?? '').join('\n')).trim();
-          if (r) out.push(`⇠ ${r.split('\n').slice(0, 2).join(' · ').slice(0, 160)}`);
-        }
-      }
-    }
-    if (ctx !== null && !this.contextTokens) this.contextTokens = ctx;
-    if (!out.length) return;
+    const h = readHistory(this.cwd, sessionId);
+    if (!h) return;
+    if (h.contextTokens !== null && !this.contextTokens) this.contextTokens = h.contextTokens;
+    if (!h.lines.length) return;
     this.pushLine(`--- history · session ${sessionId.slice(0, 8)} ---`);
-    for (const l of out.slice(-190)) this.pushLine(l);
+    for (const l of h.lines.slice(-190)) this.pushLine(l);
   }
 
   // Effort is a launch flag, so changing it reopens the same session with
@@ -534,21 +477,4 @@ export class Worker extends EventEmitter {
       this.proc.kill();
     }
   }
-}
-
-// One readable line per tool call instead of a JSON dump.
-function summarizeInput(input, cwd) {
-  if (!input) return '';
-  let s = input.command ?? input.file_path ?? input.notebook_path ?? input.pattern
-       ?? input.url ?? input.query ?? input.description ?? input.prompt ?? '';
-  if (!s) { // unknown tool: show its first field compactly
-    const k = Object.keys(input)[0];
-    if (k) s = `${k}: ${typeof input[k] === 'string' ? input[k] : JSON.stringify(input[k])}`;
-  }
-  s = String(s).replace(/\s+/g, ' ').trim();
-  // project-relative paths read far better than C:\Users\...\project\...
-  if (cwd && s.toLowerCase().startsWith(String(cwd).toLowerCase())) {
-    s = s.slice(String(cwd).length).replace(/^[\\/]/, '');
-  }
-  return s.slice(0, 100);
 }
