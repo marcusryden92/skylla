@@ -23,7 +23,6 @@ export function initContext(cli, { runId, runDir, budget, startIdle, entry }) {
     budget,
     maxWorkers: 18,
     perWorkerBudget: budget / 2,
-    recycleAtPct: cli.recycleAt,
     done: false,
     weekUsd: 0,
     layout: null,

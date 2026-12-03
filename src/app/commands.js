@@ -129,11 +129,11 @@ export function handleUserInput(text) {
     return;
   }
   if (/^\/clear\s*$/.test(text)) { // hard reset: fresh context, NO handoff
-    if (target === state.orchestrator) {
-      target.pushLine('[skylla] refusing to /clear the orchestrator - use /recycle (handoff keeps the run coherent)');
-      return rerender();
-    }
-    const fresh = () => { target.contextTokens = 0; target.start('Your context was cleared by the user. Await instructions.'); };
+    // the orchestrator gets the live roster so a cleared session can still manage (or kill) its workers
+    const roster = target === state.orchestrator && state.workers.length
+      ? ` Workers still on the dashboard: ${state.workers.map(w => `${w.name} (${w.model}, ${w.status})`).join(', ')}.`
+      : '';
+    const fresh = () => { target.contextTokens = 0; target.start(`Your context was cleared by the user.${roster} Await instructions.`); };
     if (target.live) { target.once('exit', fresh); target.kill(); } else fresh();
     return;
   }

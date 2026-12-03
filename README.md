@@ -29,7 +29,6 @@ Run from your project directory — sessions, runs, and layout are per-project.
 |---|---|---|
 | `--orch-model <m>` | `auto` | orchestrator model: `haiku\|sonnet\|opus\|fable`, or `auto` = sonnet→opus→fable escalation ladder |
 | `--budget <eq>` | 10 | global spend cap (API-equivalent $); spawns are code-blocked beyond it. `unlimited` for no cap; change mid-run with `/budget 30`, `/budget +10`, `/budget unlimited` |
-| `--recycle-at <pct>` | 50 | context % that triggers handoff-recycling at the next task boundary |
 | `--host <addr>` | 127.0.0.1 | bind beyond localhost for remote access; URL gets a required auth token |
 | `--auto-approve` | off | skip the spend gate (plans auto-approved) |
 | `--tui` | off | terminal UI (Ink) instead of Electron |

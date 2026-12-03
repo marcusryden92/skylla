@@ -106,11 +106,6 @@ function step(w) {
   const mult = { haiku: 0.3, sonnet: 1, opus: 1.7, fable: 2.2 }[w.alias] ?? 1;
   w.cost += rand(0.004, 0.03) * mult;
   w.contextTokens += rand(800, 4000);
-  if (Math.random() < 0.012) { // occasional recycle at high context
-    w.generation += 1; w.contextTokens = rand(9, 15) * 1000;
-    w.sessionIds.push(crypto.randomUUID());
-    w.pushLine(`--- gen ${w.generation} · session ${w.sessionIds.at(-1).slice(0, 8)} ---`);
-  }
   if (Date.now() - w.startedAt > w.lifetime) finish(w);
 }
 

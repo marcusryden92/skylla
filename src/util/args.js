@@ -12,7 +12,6 @@ export function parseArgs(argv, startCwd) {
     budget: 10.0,
     budgetFromArgs: false,
     orchModel: 'auto',      // auto = escalation ladder; or pin with --orch-model
-    recycleAt: 50,
     resumeMode: false,
     resumeRunId: null,
     useTui: false,
@@ -27,7 +26,6 @@ export function parseArgs(argv, startCwd) {
     if (argv[i] === '-C') a.cwd = normDir(argv[++i]);
     else if (argv[i] === '--budget') { a.budget = parseBudget(argv[++i]) ?? a.budget; a.budgetFromArgs = true; }
     else if (argv[i] === '--orch-model') a.orchModel = argv[++i];
-    else if (argv[i] === '--recycle-at') a.recycleAt = parseInt(argv[++i], 10);
     else if (argv[i] === '--tui') a.useTui = true;
     else if (argv[i] === '--host') a.host = argv[++i];
     else if (argv[i] === '--remote') a.remote = true;

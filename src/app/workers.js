@@ -77,8 +77,10 @@ export function wireWorker(w) {
       return requestHandoff(w);
     }
     if (text.includes('===TASK_DONE===')) {
-      if (w.recyclePending) return requestHandoff(w);
       w.lastReport = text.replace('===TASK_DONE===', '').trim().slice(-1500);
+      // orchestrator turns to wait before nudging about this worker (see remindUnackedWorkers):
+      // a report landing mid-turn is only read in the turn after the one in flight
+      w.ackDue = state.orchestrator?.status === 'running' ? 2 : 1;
       state.orchestrator?.send(`[${w.name} report] done (cost $${w.cost.toFixed(2)}):\n${w.lastReport}\n\n[system] ${w.name} is still alive. Once you accept this result and have no follow-up for it, @@KILL it.`);
     }
   });
@@ -87,10 +89,6 @@ export function wireWorker(w) {
     // budget + context guardrails, checked at turn boundaries
     if (w.cost > state.perWorkerBudget) {
       sysToOrch(`${w.name} exceeded per-worker budget ($${w.cost.toFixed(2)}). It was paused; decide: @@SEND to continue deliberately, or @@KILL.`);
-    }
-    if (w.contextPct >= state.recycleAtPct && !w.recyclePending) {
-      w.recyclePending = true; // recycled at next ===TASK_DONE===, not mid-flight
-      w.pushLine(`[skylla] ctx ${w.contextPct}% - recycle pending at next task boundary`);
     }
     if (totalCost() >= state.budget) {
       sysToOrch(`GLOBAL BUDGET $${state.budget} REACHED. No new spawns possible. Wrap up with @@DONE.`);
@@ -108,7 +106,6 @@ export function requestHandoff(w, userNote) {
 
 function recycleNow(w) {
   w.pushLine(`[skylla] recycling (gen ${w.generation} -> ${w.generation + 1})`);
-  w.recyclePending = false;
   const handoff = w.handoffFile;
   w.handoffFile = null;
   const cb = () => {
