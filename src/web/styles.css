@@ -34,6 +34,7 @@ body {
   flex-direction: column;
   overflow: hidden;
 }
+#root { display: contents; } /* React's mount point: its children lay out as the body's own */
 
 /* --- custom title bar (window is frameless; native buttons overlay top-right) --- */
 #titlebar {
@@ -546,9 +547,9 @@ body {
   white-space: nowrap;
 }
 #statusbar b { color: var(--accent); font-weight: 600; }
-#flag-budget { color: #f87171; font-weight: 700; display: none; }
-#flag-done { color: #4ade80; font-weight: 700; display: none; }
-#flag-offline { color: #f87171; font-weight: 700; display: none; margin-left: auto; }
+#flag-budget { color: #f87171; font-weight: 700; }
+#flag-done { color: #4ade80; font-weight: 700; }
+#flag-offline { color: #f87171; font-weight: 700; margin-left: auto; }
 
 #inputbar {
   /* top spacing comes from the grid/planbar margins; 8px below matches */

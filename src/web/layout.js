@@ -1,165 +1,106 @@
-// Tile layout: the split tree, its persistence, drag-to-split and resize gutters.
-import { api } from './api.js';
-import { grid } from './dom.js';
-import { lastState, render } from './render.js';
-
-// --- tiling layout: binary split tree { type:'split', dir:'row'|'col', ratio, a, b } | { type:'leaf', name } ---
-export let tree = null;
-let treeLoaded = false;
-const mkLeaf = name => ({ type: 'leaf', name });
+// Tile layout as data: a binary split tree and the pure operations on it.
+//   { type: 'split', dir: 'row'|'col', ratio, a, b } | { type: 'leaf', name }
+// Every operation returns a new tree (or the same one when nothing changed); nothing mutates.
+const leaf = name => ({ type: 'leaf', name });
+const split = (dir, ratio, a, b) => ({ type: 'split', dir, ratio, a, b });
+const WHOLE = { x: 0, y: 0, w: 100, h: 100 }; // rects are percentages of the grid
 
 export function* leavesOf(node) {
   if (!node) return;
   if (node.type === 'leaf') yield node;
   else { yield* leavesOf(node.a); yield* leavesOf(node.b); }
 }
-function removeLeaf(node, name) {
+export const hasTile = (tree, name) => [...leavesOf(tree)].some(l => l.name === name);
+
+export function removeTile(node, name) {
   if (!node) return null;
   if (node.type === 'leaf') return node.name === name ? null : node;
-  node.a = removeLeaf(node.a, name);
-  node.b = removeLeaf(node.b, name);
-  if (!node.a) return node.b;
-  if (!node.b) return node.a;
-  return node;
+  const a = removeTile(node.a, name), b = removeTile(node.b, name);
+  if (!a) return b;
+  if (!b) return a;
+  return a === node.a && b === node.b ? node : { ...node, a, b };
 }
-export function computeRects(node, rect, out) {
+
+function replaceLeaf(node, name, make) {
+  if (node.type === 'leaf') return node.name === name ? make(node) : node;
+  const a = replaceLeaf(node.a, name, make), b = replaceLeaf(node.b, name, make);
+  return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
+// the two halves of a split node's rect
+function halves(node, rect) {
+  const r = node.ratio ?? .5;
+  return node.dir === 'row'
+    ? [{ x: rect.x, y: rect.y, w: rect.w * r, h: rect.h }, { x: rect.x + rect.w * r, y: rect.y, w: rect.w * (1 - r), h: rect.h }]
+    : [{ x: rect.x, y: rect.y, w: rect.w, h: rect.h * r }, { x: rect.x, y: rect.y + rect.h * r, w: rect.w, h: rect.h * (1 - r) }];
+}
+
+// -> { tileName: rect }
+export function computeRects(node, rect = WHOLE, out = {}) {
   if (!node) return out;
   if (node.type === 'leaf') { out[node.name] = rect; return out; }
-  const r = node.ratio ?? .5;
-  if (node.dir === 'row') {
-    computeRects(node.a, { x: rect.x, y: rect.y, w: rect.w * r, h: rect.h }, out);
-    computeRects(node.b, { x: rect.x + rect.w * r, y: rect.y, w: rect.w * (1 - r), h: rect.h }, out);
-  } else {
-    computeRects(node.a, { x: rect.x, y: rect.y, w: rect.w, h: rect.h * r }, out);
-    computeRects(node.b, { x: rect.x, y: rect.y + rect.h * r, w: rect.w, h: rect.h * (1 - r) }, out);
-  }
+  const [ra, rb] = halves(node, rect);
+  computeRects(node.a, ra, out);
+  computeRects(node.b, rb, out);
   return out;
 }
+
+// one resize gutter per split: where it sits, and the path ('ab…') to its node
+export function guttersOf(node, rect = WHOLE, path = '', out = []) {
+  if (!node || node.type === 'leaf') return out;
+  const [ra, rb] = halves(node, rect);
+  out.push({ path, dir: node.dir, rect, at: node.dir === 'row' ? rb.x : rb.y });
+  guttersOf(node.a, ra, path + 'a', out);
+  guttersOf(node.b, rb, path + 'b', out);
+  return out;
+}
+
+export function setRatio(node, path, ratio) {
+  if (!node || node.type === 'leaf') return node;
+  if (path === '') return { ...node, ratio };
+  const side = path[0];
+  return { ...node, [side]: setRatio(node[side], path.slice(1), ratio) };
+}
+
 // importance: orchestrator heaviest, then by model tier
 const weightOf = w => w.name === 'orch' ? 4 : w.mult >= 1.5 ? 3 : w.mult >= 1 ? 2 : 1;
 
-// new worker: split the largest tile; direction follows its aspect; share follows weight
-export function insertWorker(w, ws) {
-  if (!tree) { tree = mkLeaf(w.name); return; }
-  const rects = computeRects(tree, { x: 0, y: 0, w: 100, h: 100 }, {});
+// new tile: split the largest one; direction follows its aspect; share follows weight
+export function insertTile(tree, w, others, grid) {
+  if (!tree) return leaf(w.name);
+  const rects = computeRects(tree);
   let best = null, bestArea = -1;
   for (const l of leavesOf(tree)) {
     const r = rects[l.name];
-    const area = (r?.w ?? 0) * (r?.h ?? 0);
+    const area = r.w * r.h;
     if (area > bestArea) { bestArea = area; best = l; }
   }
-  const gw = grid.clientWidth || 1600, gh = grid.clientHeight || 800;
   const r = rects[best.name];
-  const dir = (r.w / 100 * gw) >= (r.h / 100 * gh) ? 'row' : 'col';
-  const wOld = weightOf(ws.find(x => x.name === best.name) ?? { mult: 1 });
+  const dir = (r.w / 100 * grid.w) >= (r.h / 100 * grid.h) ? 'row' : 'col';
+  const wOld = weightOf(others.find(x => x.name === best.name) ?? { mult: 1 });
   const ratio = Math.min(.75, Math.max(.25, wOld / (wOld + weightOf(w))));
-  const old = { ...best };
-  Object.assign(best, { type: 'split', dir, ratio, a: old, b: mkLeaf(w.name) });
-  delete best.name;
+  return replaceLeaf(tree, best.name, old => split(dir, ratio, old, leaf(w.name)));
 }
-export function syncLayout(ws) {
-  const names = new Set(ws.map(w => w.name));
-  let changed = false;
+
+// follow the run: drop the tiles of sessions that are gone, add tiles for new ones
+export function syncTree(tree, sessions, grid) {
+  const names = new Set(sessions.map(w => w.name));
   for (const l of [...leavesOf(tree)]) {
-    if (!names.has(l.name) && !l.name.startsWith('::')) { tree = removeLeaf(tree, l.name); changed = true; }
+    if (!names.has(l.name) && !l.name.startsWith('::')) tree = removeTile(tree, l.name);
   }
   const have = new Set([...leavesOf(tree)].map(l => l.name));
-  for (const w of ws) {
-    if (!have.has(w.name)) { insertWorker(w, ws); have.add(w.name); changed = true; }
+  for (const w of sessions) {
+    if (!have.has(w.name)) { tree = insertTile(tree, w, sessions, grid); have.add(w.name); }
   }
-  if (changed) saveLayout();
-}
-let saveTimer = null;
-export function saveLayout() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() =>
-    fetch(api('/layout'), { method: 'POST', body: JSON.stringify({ tree }) }), 400);
+  return tree;
 }
 
-// VS Code style: drop a panel on another's left/right/top/bottom half to split that space
-export function applyDrop(src, { target, side }) {
-  if (src === target) return;
-  tree = removeLeaf(tree, src);
-  const t = [...leavesOf(tree)].find(l => l.name === target);
-  if (!t) { tree = tree ? { type: 'split', dir: 'row', ratio: .5, a: tree, b: mkLeaf(src) } : mkLeaf(src); }
-  else {
-    const old = { ...t };
-    const dir = side === 'left' || side === 'right' ? 'row' : 'col';
-    const first = side === 'left' || side === 'top';
-    Object.assign(t, { type: 'split', dir, ratio: .5, a: first ? mkLeaf(src) : old, b: first ? old : mkLeaf(src) });
-    delete t.name;
-  }
-  saveLayout();
-  if (lastState) render(lastState);
+// VS Code style: drop a tile on another's left/right/top/bottom half to split that space
+export function dropTile(tree, src, { target, side }) {
+  if (src === target) return tree;
+  const rest = removeTile(tree, src);
+  if (!hasTile(rest, target)) return rest ? split('row', .5, rest, leaf(src)) : leaf(src);
+  const dir = side === 'left' || side === 'right' ? 'row' : 'col';
+  const first = side === 'left' || side === 'top';
+  return replaceLeaf(rest, target, old => split(dir, .5, first ? leaf(src) : old, first ? old : leaf(src)));
 }
-
-export const dropHint = () => document.getElementById('drophint');
-export function showDropHint(el, side) {
-  const g = grid.getBoundingClientRect(), r = el.getBoundingClientRect();
-  const hint = dropHint();
-  let { left, top, width, height } = { left: r.left - g.left, top: r.top - g.top, width: r.width, height: r.height };
-  if (side === 'left') width /= 2;
-  else if (side === 'right') { left += width / 2; width /= 2; }
-  else if (side === 'top') height /= 2;
-  else { top += height / 2; height /= 2; }
-  Object.assign(hint.style, { left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' });
-  hint.hidden = false;
-}
-
-export function renderGutters() {
-  for (const el of grid.querySelectorAll('.gutter')) el.remove();
-  if (!tree) return;
-  (function walk(node, rect) {
-    if (!node || node.type === 'leaf') return;
-    const r = node.ratio ?? .5;
-    let ra, rb;
-    const el = document.createElement('div');
-    if (node.dir === 'row') {
-      ra = { x: rect.x, y: rect.y, w: rect.w * r, h: rect.h };
-      rb = { x: rect.x + rect.w * r, y: rect.y, w: rect.w * (1 - r), h: rect.h };
-      el.className = 'gutter v';
-      el.style.left = `calc(${rect.x + rect.w * r}% - 4px)`;
-      el.style.top = rect.y + '%';
-      el.style.height = rect.h + '%';
-    } else {
-      ra = { x: rect.x, y: rect.y, w: rect.w, h: rect.h * r };
-      rb = { x: rect.x, y: rect.y + rect.h * r, w: rect.w, h: rect.h * (1 - r) };
-      el.className = 'gutter h';
-      el.style.top = `calc(${rect.y + rect.h * r}% - 4px)`;
-      el.style.left = rect.x + '%';
-      el.style.width = rect.w + '%';
-    }
-    el.addEventListener('mousedown', e => startGutterDrag(e, node, rect));
-    grid.appendChild(el);
-    walk(node.a, ra);
-    walk(node.b, rb);
-  })(tree, { x: 0, y: 0, w: 100, h: 100 });
-}
-
-function startGutterDrag(e, node, rect) {
-  e.preventDefault();
-  grid.classList.add('dragging');
-  const move = ev => {
-    const g = grid.getBoundingClientRect();
-    const ratio = node.dir === 'row'
-      ? ((ev.clientX - g.left) / g.width * 100 - rect.x) / rect.w
-      : ((ev.clientY - g.top) / g.height * 100 - rect.y) / rect.h;
-    node.ratio = Math.min(.85, Math.max(.15, ratio));
-    if (lastState) render(lastState);
-  };
-  const up = () => {
-    document.removeEventListener('mousemove', move);
-    document.removeEventListener('mouseup', up);
-    grid.classList.remove('dragging');
-    saveLayout();
-  };
-  document.addEventListener('mousemove', move);
-  document.addEventListener('mouseup', up);
-}
-
-// first snapshot: adopt the server-persisted layout for this project
-export function adoptLayout(saved) {
-  if (!treeLoaded) { tree = saved ?? null; treeLoaded = true; }
-}
-// drop a tile (the synthetic ::shell / ::git ones are toggled from the titlebar)
-export function removeTile(name) { tree = removeLeaf(tree, name); }

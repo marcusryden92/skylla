@@ -1,12 +1,17 @@
-// --- toasts: fire when something needs you and the window isn't focused ---
+// Toasts: fire when something needs you and the window isn't focused.
+import { sessionsOf, totalsOf } from './util.js';
+
 if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
   const reqPerm = () => { Notification.requestPermission(); };
   document.addEventListener('click', reqPerm, { once: true });
   document.addEventListener('keydown', reqPerm, { once: true });
 }
 const prevNote = { done: false, budget: false, states: {} };
-export function notifyTransitions(s, totalCost) {
+
+// called with every snapshot: compares it to the previous one and toasts what changed
+export function notifyTransitions(s) {
   if (typeof Notification === 'undefined') return;
+  const totalCost = totalsOf(s).cost;
   const fire = (t, b) => { if (!document.hasFocus()) try { new Notification(t, { body: b }); } catch { /* no perms */ } };
   if (s.done && !prevNote.done) fire('skylla: run complete', `total ${totalCost.toFixed(2)}eq`);
   prevNote.done = s.done;
@@ -17,7 +22,7 @@ export function notifyTransitions(s, totalCost) {
     fire('skylla: plan awaiting approval', s.pendingPlan.summary ?? '');
     prevNote.plan = JSON.stringify(s.pendingPlan);
   }
-  for (const w of [...(s.orchestrator ? [s.orchestrator] : []), ...s.workers]) {
+  for (const w of sessionsOf(s)) {
     const sig = w.stalled && w.status === 'running' ? 'stalled' : w.status;
     const prev = prevNote.states[w.name];
     if (prev && prev !== sig) {

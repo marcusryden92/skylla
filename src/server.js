@@ -1,35 +1,32 @@
-// Web dashboard: tiny local HTTP server + SSE state stream, no dependencies.
+// Web dashboard: tiny local HTTP server + SSE state stream.
 // Binds 127.0.0.1 only. The browser tab is a disposable view; the run lives here.
 import { createServer } from 'node:http';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
 import { snapshot } from './util/snapshot.js';
 import { readPrefs, writePref } from './util/prefs.js';
 import { readBody, sendJson } from './util/http.js';
-
-const requireCjs = createRequire(import.meta.url);
+import { createUiBundler, uiMtime } from './util/ui-bundle.js';
 
 export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, onInstances, onQuit, host = '127.0.0.1', port = 0, token = null }) {
-  // the dashboard UI: index.html plus the stylesheet and ES modules it loads
+  // the dashboard UI: index.html, the stylesheet, and the React app bundled as app.js
   const webDir = join(dirname(fileURLToPath(import.meta.url)), 'web');
   const htmlPath = join(webDir, 'index.html');
-  const ASSET_TYPES = { js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
+  const bundleUi = createUiBundler(webDir);
   const clients = new Set();
 
   // UI hot reload: snapshots carry the newest mtime among the UI files; clients reload
-  // themselves when it changes (files are re-read per request, only the backend needs restarts)
+  // themselves when it changes (the UI is re-read and re-bundled then, only the backend needs restarts)
   let uiStat = { at: 0, v: 0 };
   const uiVersion = () => {
     if (Date.now() - uiStat.at > 2000) {
-      try {
-        uiStat = { at: Date.now(), v: Math.max(...readdirSync(webDir).map(f => statSync(join(webDir, f)).mtimeMs)) };
-      } catch { uiStat.at = Date.now(); }
+      try { uiStat = { at: Date.now(), v: uiMtime(webDir) }; } catch { uiStat.at = Date.now(); }
     }
     return uiStat.v;
   };
   const snap = () => ({ ...snapshot(state), uiVersion: uiVersion() });
+  bundleUi(uiVersion()); // build ahead of the first request so the window opens without a wait
 
   const srv = createServer((req, res) => {
     const u = new URL(req.url, 'http://localhost');
@@ -37,16 +34,20 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
     // come from any webpage in the user's browser (CSRF), not just our own UIs.
     // The dashboard, Electron window, and PWA all carry ?t= in their URL.
     const isLocal = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
-    // The one exception: the UI's own stylesheet and modules. They are static code with
-    // no run data, and a module's relative imports cannot carry ?t= along.
-    const asset = req.method === 'GET' && /^\/([\w-]+\.(js|css))$/.exec(u.pathname);
-    if (asset) {
-      let file = null;
-      try { file = readFileSync(join(webDir, asset[1])); } catch { /* not a UI file: fall through to the routes below */ }
-      if (file) {
-        res.writeHead(200, { 'content-type': ASSET_TYPES[asset[2]], 'cache-control': 'no-cache' }).end(file);
-        return;
-      }
+    // The one exception: the UI's own stylesheet and script. They are static code with
+    // no run data, and the page's relative URLs do not carry ?t= along.
+    if (req.method === 'GET' && u.pathname === '/styles.css') {
+      res.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'no-cache' })
+        .end(readFileSync(join(webDir, 'styles.css')));
+      return;
+    }
+    if (req.method === 'GET' && (u.pathname === '/app.js' || u.pathname === '/app.js.map')) {
+      const map = u.pathname.endsWith('.map');
+      bundleUi(uiVersion()).then(b => {
+        res.writeHead(200, { 'content-type': map ? 'application/json' : 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' })
+          .end(map ? b.map : b.js);
+      });
+      return;
     }
     if (token && u.searchParams.get('t') !== token) {
       res.writeHead(401).end('unauthorized');
@@ -87,9 +88,6 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
     } else if (u.pathname === '/remote' && req.method === 'POST') {
       const out = onRemote?.() ?? { ok: false, text: 'unavailable' };
       sendJson(res, out);
-    } else if (u.pathname === '/qrlib.js') {
-      res.writeHead(200, { 'content-type': 'application/javascript' })
-        .end(readFileSync(requireCjs.resolve('qrcode-generator')));
     } else if (u.pathname === '/manifest.json') {
       // PWA: Add to Home Screen on a phone -> standalone window, no browser chrome
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({

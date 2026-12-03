@@ -105,6 +105,11 @@ than blind compaction. Parallel repo edits use git worktrees
 viewer or by the orchestrator. Destructive git commands are denied to workers
 via mechanical settings guards. A watchdog flags sessions silent for 4+ min.
 
+The dashboard (`src/web`) is a React app. There is no build step: skylla's local
+server bundles it in memory with esbuild at startup, and re-bundles and reloads
+the window whenever a file under `src/web` changes. Only backend changes need
+`/restart`.
+
 Run data: `<project>/.skylla/runs/<timestamp>/` (manifest, orch.log, handoffs,
 uploads, report.md). Layout: `<project>/.skylla/layout.json`. Weekly eq tally:
 `~/.skylla-usage.json`.
