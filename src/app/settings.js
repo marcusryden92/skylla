@@ -56,7 +56,7 @@ export function swapModel(target, alias, { fresh = false } = {}) {
     saveManifest();
     return rerender();
   }
-  if (!target.proc) { // session not live: just retarget the next generation
+  if (!target.live) { // session not live: just retarget the next generation
     target.model = MODEL_ALIASES[alias];
     target.pushLine(`[skylla] model set to ${alias} for next start`);
     return rerender();

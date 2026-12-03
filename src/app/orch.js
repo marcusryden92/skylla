@@ -105,7 +105,7 @@ function finishHandoff(o, text) {
     o.start(`You are taking over as SKYLLA orchestrator mid-run. Read your predecessor's handoff at "${handoff}" and continue managing the run from there.`);
     saveManifest();
   };
-  if (o.proc) { o.once('exit', cb); o.kill(); } else cb();
+  if (o.live) { o.once('exit', cb); o.kill(); } else cb();
 }
 
 // one @@DIRECTIVE from the orchestrator's reply

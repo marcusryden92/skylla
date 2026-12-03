@@ -29,7 +29,7 @@ async function refreshPlanUsage() {
 const STALL_MS = 4 * 60_000;
 function checkStalls() {
   for (const w of [state.orchestrator, ...state.workers]) {
-    if (!w?.proc || w.status !== 'running' || !w.lastActivity) continue;
+    if (!w?.live || w.status !== 'running' || !w.lastActivity) continue;
     const idle = Date.now() - w.lastActivity;
     if (idle >= STALL_MS && !w.stallFlagged) {
       w.stallFlagged = true;

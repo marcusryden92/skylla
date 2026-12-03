@@ -26,7 +26,7 @@ export function spawnWorker({ name, model, prompt, worktree }) {
   if (!state.planApproved)
     return sysToOrch(`SPAWN rejected: no user-approved plan. Emit @@PLAN and wait for approval.`);
   if (state.workers.some(w => w.name === name)) return sysToOrch(`SPAWN rejected: ${name} already exists. Use @@SEND.`);
-  if (state.workers.filter(w => w.proc).length >= state.maxWorkers)
+  if (state.workers.filter(w => w.live).length >= state.maxWorkers)
     return sysToOrch(`SPAWN rejected: worker cap (${state.maxWorkers}) reached.`);
   if (totalCost() >= state.budget)
     return sysToOrch(`SPAWN rejected: global budget $${state.budget} exhausted.`);
@@ -116,12 +116,12 @@ function recycleNow(w) {
     if (w.swapTo) { w.model = MODEL_ALIASES[w.swapTo]; w.swapTo = null; }
     w.start(`You are resuming a task from a previous session. Read your handoff file at "${handoff}" and continue the work from there.`);
   };
-  if (w.proc) { w.once('exit', cb); w.kill(); } else cb();
+  if (w.live) { w.once('exit', cb); w.kill(); } else cb();
 }
 
 // stop the session (if live), then drop its panel; cost + manifest record are kept
 export function killWorker(w) {
-  if (w.proc) { w.once('exit', () => retireWorker(w)); w.kill(); }
+  if (w.live) { w.once('exit', () => retireWorker(w)); w.kill(); }
   else retireWorker(w);
 }
 
