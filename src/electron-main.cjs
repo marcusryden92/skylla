@@ -12,6 +12,7 @@ app.setAppUserModelId('skylla'); // required for Windows toast notifications
 // window chrome per theme (keep in sync with --bg/--panel/--text in web/styles.css)
 const THEMES = {
   cool: { bg: '#0d1117', panel: '#161b22', text: '#c9d1d9' },
+  neutral: { bg: '#121212', panel: '#1a1a1a', text: '#d0d0d0' },
   warm: { bg: '#17120d', panel: '#201913', text: '#d8cdbc' },
 };
 function savedTheme() {

@@ -9,6 +9,8 @@
   --link: #58a6ff;
   --sel: #1f2d3d;
   --colw: none; /* optional cap on text line width, e.g. 100ch */
+  --mono: "Cascadia Code", "Consolas", monospace;
+  --font: var(--mono); /* UI font; the ⚙ menu can swap it */
 }
 /* warmer alternative palette; toggled from the ⚙ menu */
 body.warm {
@@ -22,13 +24,33 @@ body.warm {
   --link: #e3a857;
   --sel: #3d2f1e;
 }
+/* UI font alternatives (⚙ menu dropdown, value = class suffix); code/shell/file views keep --mono */
+body.font-lucida { --font: "Lucida Console", monospace; }
+body.font-courier { --font: "Courier New", monospace; }
+body.font-segoe { --font: "Segoe UI", system-ui, sans-serif; }
+body.font-verdana { --font: Verdana, sans-serif; }
+body.font-trebuchet { --font: "Trebuchet MS", sans-serif; }
+body.font-bahnschrift { --font: Bahnschrift, "Segoe UI", sans-serif; }
+body.font-georgia { --font: Georgia, serif; }
+/* hue-free grey palette, between cool and warm */
+body.neutral {
+  --bg: #121212;
+  --panel: #1a1a1a;
+  --border: #383838;
+  --text: #d0d0d0;
+  --dim: #8f8f8f;
+  --accent: #ebebeb;
+  --btn: #242424;
+  --link: #a8b8c8;
+  --sel: #2e2e2e;
+}
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: "Cascadia Code", "Consolas", monospace;
+  font-family: var(--font);
   font-size: 13px;
   display: flex;
   flex-direction: column;
@@ -392,6 +414,7 @@ body {
 #viewer-head button:hover { border-color: var(--link); }
 #viewer-head .spacer { flex: 1; }
 #viewer-body {
+  font-family: var(--mono); /* file contents stay aligned whatever the UI font */
   flex: 1;
   overflow-y: auto;
   padding: 10px 14px;
@@ -506,6 +529,7 @@ body {
 .sh-cmd .tag { font-size: 11px; padding: 0 6px; }
 .sh-cmd .dollar { color: #4ade80; font-weight: 700; }
 .sh-out {
+  font-family: var(--mono);
   color: var(--dim);
   white-space: pre-wrap;
   border-left: 2px solid var(--border);
@@ -551,11 +575,15 @@ body {
   background: var(--btn); border: 1px solid var(--border); border-radius: 5px;
   color: var(--text); font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
 }
-#settingsmenu button:hover { border-color: var(--link); }
+#settingsmenu select {
+  background: var(--btn); border: 1px solid var(--border); border-radius: 5px;
+  color: var(--text); font: inherit; font-size: 12px; padding: 3px 6px; cursor: pointer; outline: none;
+}
+#settingsmenu select:hover, #settingsmenu button:hover { border-color: var(--link); }
 #settingsmenu button.cur { border-color: var(--link); color: var(--link); font-weight: 700; }
 
 /* --- read-only git history tile --- */
-.git-line { white-space: pre; font-size: 12px; line-height: 1.5; }
+.git-line { font-family: var(--mono); white-space: pre; font-size: 12px; line-height: 1.5; }
 .git-graph { color: var(--link); }
 .git-hash { color: #d29922; }
 .git-ref { color: #4ade80; }

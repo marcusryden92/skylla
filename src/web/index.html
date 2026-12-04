@@ -14,7 +14,10 @@
   // apply the saved theme before first paint (the main script runs much later)
   try {
     const p = window.__SKYLLA_PREFS || {};
-    if ((p['skylla.theme'] || localStorage.getItem('skylla.theme')) === 'warm') document.body.classList.add('warm');
+    const th = p['skylla.theme'] || localStorage.getItem('skylla.theme');
+    if (th === 'warm' || th === 'neutral') document.body.classList.add(th);
+    const f = p['skylla.font'];
+    if (/^[a-z]+$/.test(f || '')) document.body.classList.add('font-' + f);
   } catch { /* defaults */ }
 </script>
   <div id="titlebar">
@@ -55,8 +58,26 @@
     <div class="sm-sec">Theme</div>
     <div class="sm-row">
       <button data-k="theme" data-v="cool">Cool</button>
+      <button data-k="theme" data-v="neutral">Neutral</button>
       <button data-k="theme" data-v="warm">Warm</button>
     </div>
+    <div class="sm-sec">Font</div>
+    <select id="font-sel" title="interface font (code, shell and file views stay monospace)">
+      <optgroup label="Monospace">
+        <option value="">Cascadia Code</option>
+        <option value="lucida">Lucida Console</option>
+        <option value="courier">Courier New</option>
+      </optgroup>
+      <optgroup label="Sans-serif">
+        <option value="segoe">Segoe UI</option>
+        <option value="verdana">Verdana</option>
+        <option value="trebuchet">Trebuchet MS</option>
+        <option value="bahnschrift">Bahnschrift</option>
+      </optgroup>
+      <optgroup label="Serif">
+        <option value="georgia">Georgia</option>
+      </optgroup>
+    </select>
     <div class="sm-sec">Line width</div>
     <div class="sm-row">
       <button data-k="colw" data-v="">Full</button>
