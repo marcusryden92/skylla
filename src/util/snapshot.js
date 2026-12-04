@@ -1,6 +1,17 @@
 // The JSON the dashboard receives on every state change: the whole run, each
 // session trimmed to what a panel shows.
 import { resolvePricing, multiplier } from '../pricing.js';
+import { askQuestions, summarizeInput } from './stream.js';
+
+// the pending prompt, as readable text (the command, path, url...) rather than a JSON
+// dump; a question carries its options so the tile can render buttons
+function serializePerm(r, more, cwd) {
+  if (r.tool === 'AskUserQuestion') {
+    const questions = askQuestions(r.input);
+    return { id: r.id, tool: r.tool, detail: questions.map(q => q.question).join(' / ').slice(0, 300), questions, more };
+  }
+  return { id: r.id, tool: r.tool, detail: summarizeInput(r.input, cwd, 400), more };
+}
 
 export function serializeWorker(w) {
   if (!w) return null;
@@ -16,9 +27,7 @@ export function serializeWorker(w) {
     generation: w.generation,
     sessions: w.sessionIds ?? [],
     effort: w.effort ?? null,
-    perm: w.permRequests?.[0]
-      ? { tool: w.permRequests[0].tool, detail: JSON.stringify(w.permRequests[0].input ?? {}).slice(0, 160), more: w.permRequests.length - 1 }
-      : null,
+    perm: w.permRequests?.[0] ? serializePerm(w.permRequests[0], w.permRequests.length - 1, w.cwd) : null,
     lines: w.lines.slice(-300), // broadcast tail only; deep history comes from /lines on demand
     label: resolvePricing(w.model)?.label ?? w.model ?? '?',
     mult: multiplier(w.model),

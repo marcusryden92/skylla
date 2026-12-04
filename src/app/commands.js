@@ -52,6 +52,21 @@ export function handleUserInput(text) {
     }
     return rerender();
   }
+  // "/answer <text>" or "/answer {json}" (the tile's option buttons send { question: label })
+  const ans = text.match(/^\/answer\s+([\s\S]+)$/);
+  if (ans) {
+    let answers = null;
+    if (ans[1].trim().startsWith('{')) {
+      try {
+        const o = JSON.parse(ans[1]);
+        if (o && typeof o === 'object' && !Array.isArray(o)) answers = Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)]));
+      } catch { /* not JSON: treat as free text */ }
+    }
+    if (target.permRequests?.[0]?.tool !== 'AskUserQuestion') target.pushLine('[skylla] no question pending');
+    else if (answers) target.respondPermission(true, answers);
+    else target.answerAll(ans[1].trim());
+    return rerender();
+  }
   const perm = text.match(/^\/(allow|deny)\s*$/);
   if (perm) {
     if (!target.permRequests?.length) target.pushLine('[skylla] no permission request pending');

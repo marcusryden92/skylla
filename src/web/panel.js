@@ -95,6 +95,7 @@ export function panelFor(name, container, big) {
         <button class="p-allow">Allow</button>
         <button class="p-deny">Deny</button>
       </div>
+      <div class="askcard" hidden></div>
       <div class="pin" hidden title="your latest message · click to jump to it"></div>
       <div class="body"></div>`;
     container.appendChild(el);
@@ -204,6 +205,61 @@ function mergeDeep(deep, cur) {
   return cur; // live tail has rolled past the fetched window; show the tail alone
 }
 
+// AskUserQuestion card: every question with its options as buttons, a free-text
+// "other" box, Send and Skip. Built once per request id so selections survive re-renders.
+// One single-select question: clicking an option answers straight away.
+function renderAskCard(card, name, perm) {
+  card.hidden = !perm;
+  if (!perm) { card.innerHTML = ''; delete card.dataset.id; return; }
+  if (card.dataset.id === perm.id) return;
+  card.dataset.id = perm.id;
+  const qs = perm.questions;
+  const instant = qs.length === 1 && !qs[0].multiSelect;
+  const post = text => fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: `@${name} ${text}` }) });
+  card.innerHTML = qs.map((q, qi) => `
+    <div class="aq" data-q="${qi}">
+      <div class="aq-text">${q.header ? `<span class="aq-head">${esc(q.header)}</span>` : ''}${esc(q.question)}${q.multiSelect ? ' <span class="aq-hint">(pick any)</span>' : ''}</div>
+      <div class="aq-opts">${q.options.map((o, oi) =>
+        `<button class="aq-opt" data-o="${oi}" title="${esc(o.description)}"><b>${esc(o.label)}</b>${o.description ? `<span>${esc(o.description)}</span>` : ''}</button>`).join('')}
+        <input class="aq-other" placeholder="Other…" spellcheck="false">
+      </div>
+    </div>`).join('') + `
+    <div class="aq-foot">
+      ${perm.more > 0 ? `<span class="aq-hint">+${perm.more} more pending</span>` : ''}
+      <button class="aq-skip" title="answer nothing: the model proceeds on its own judgment">Skip</button>
+      ${instant ? '' : '<button class="aq-send">Send</button>'}
+    </div>`;
+  const collect = () => {
+    const answers = {};
+    card.querySelectorAll('.aq').forEach(row => {
+      const q = qs[+row.dataset.q];
+      const picked = [...row.querySelectorAll('.aq-opt.on')].map(b => q.options[+b.dataset.o].label);
+      const other = row.querySelector('.aq-other').value.trim();
+      if (other) picked.push(other);
+      if (picked.length) answers[q.question] = picked.join(', ');
+    });
+    return answers;
+  };
+  const send = () => {
+    const answers = collect();
+    if (!Object.keys(answers).length) return;
+    card.classList.add('sent');
+    post('/answer ' + JSON.stringify(answers));
+  };
+  card.querySelectorAll('.aq-opt').forEach(b => b.addEventListener('click', () => {
+    const row = b.closest('.aq');
+    const q = qs[+row.dataset.q];
+    if (!q.multiSelect) row.querySelectorAll('.aq-opt').forEach(x => { if (x !== b) x.classList.remove('on'); });
+    if (q.multiSelect) b.classList.toggle('on'); else b.classList.add('on');
+    if (instant) send();
+  }));
+  card.querySelectorAll('.aq-other').forEach(inp => inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); send(); }
+  }));
+  card.querySelector('.aq-send')?.addEventListener('click', send);
+  card.querySelector('.aq-skip').addEventListener('click', () => { card.classList.add('sent'); post('/deny'); });
+}
+
 export function renderWorker(p, w) {
   const { el, body } = p;
   const tag = el.querySelector('.tag');
@@ -225,11 +281,14 @@ export function renderWorker(p, w) {
   el.classList.toggle('dead', w.status === 'done' || w.status === 'killed' || w.status === 'error');
 
   const pb = el.querySelector('.permbar');
-  pb.hidden = !w.perm;
-  if (w.perm) {
-    el.querySelector('.ptext').textContent =
-      `[${w.perm.tool}] ${w.perm.detail}${w.perm.more > 0 ? `  (+${w.perm.more} more)` : ''}`;
+  const asking = !!w.perm?.questions;
+  pb.hidden = !w.perm || asking;
+  if (w.perm && !asking) {
+    const pt = el.querySelector('.ptext');
+    pt.textContent = `[${w.perm.tool}] ${w.perm.detail}${w.perm.more > 0 ? `  (+${w.perm.more} more)` : ''}`;
+    pt.title = pt.textContent; // the strip is one line: hover for the rest
   }
+  renderAskCard(el.querySelector('.askcard'), w.name, asking ? w.perm : null);
 
   // don't clobber an in-progress text selection (copy/paste from panels)
   const sel = document.getSelection();

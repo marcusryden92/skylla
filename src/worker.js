@@ -10,7 +10,12 @@ import { EventEmitter } from 'node:events';
 import { contextLimitFor } from './pricing.js';
 import { resolveClaudeCommand } from './claude-bin.js';
 import { pidAlive, readJson as readMeta, writePromptFile } from './util/sys.js';
-import { usageTokens, toolResultText, shellPreview, summarizeInput } from './util/stream.js';
+import { usageTokens, toolResultText, shellPreview, summarizeInput, questionLines, askQuestions } from './util/stream.js';
+
+// Claude Code's plan mode is an interactive-terminal feature: entering it overrides the
+// session's permission mode (bypass included), so every edit after it prompts, and
+// ExitPlanMode always waits on a human. skylla has its own @@PLAN gate instead.
+const ALWAYS_DISALLOWED = ['EnterPlanMode', 'ExitPlanMode'];
 import { readHistory } from './util/transcript.js';
 
 const CLAUDE = resolveClaudeCommand();
@@ -110,7 +115,7 @@ export class Worker extends EventEmitter {
     ];
     if (this.model) args.push('--model', this.model);
     if (this.effort) args.push('--effort', this.effort);
-    if (this.disallowedTools.length) args.push('--disallowedTools', this.disallowedTools.join(','));
+    args.push('--disallowedTools', [...new Set([...this.disallowedTools, ...ALWAYS_DISALLOWED])].join(','));
     if (this.settingsFile) args.push('--settings', this.settingsFile); // mechanical guards (deny rules)
 
     const env = { ...process.env };
@@ -323,7 +328,8 @@ export class Worker extends EventEmitter {
           for (const l of block.text.split('\n')) this.pushLine(l);
           this.emit('text', block.text);
         } else if (block.type === 'tool_use') {
-          this.pushLine(`[${block.name}] ${summarizeInput(block.input, this.cwd)}`);
+          if (block.name === 'AskUserQuestion') for (const l of questionLines(block.input)) this.pushLine(l);
+          else this.pushLine(`[${block.name}] ${summarizeInput(block.input, this.cwd)}`);
           (this.toolUses ??= new Map()).set(block.id, { name: block.name, cmd: block.input?.command });
           if (this.toolUses.size > 50) this.toolUses.delete(this.toolUses.keys().next().value);
         }
@@ -343,7 +349,15 @@ export class Worker extends EventEmitter {
       this.modeRequests.delete(ev.response.request_id);
       if (ev.response.subtype === 'success') {
         this.effectiveMode = mode;
-        if (mode === 'bypassPermissions') while (this.permRequests?.length) this.respondPermission(true);
+        if (mode === 'bypassPermissions' && this.permRequests?.length) {
+          // flush queued tool prompts; questions still need the user's answer
+          const keep = [];
+          for (const r of this.permRequests) {
+            if (r.tool === 'AskUserQuestion') keep.push(r);
+            else { this.replyPermission(r, true); this.pushLine(`[skylla] bypass: auto-allowed [${r.tool}]`); }
+          }
+          this.permRequests = keep;
+        }
       } else {
         this.pushLine(`[skylla] mode ${mode} refused: ${ev.response.error ?? 'unknown error'} (staying in ${this.effectiveMode})`);
       }
@@ -358,8 +372,19 @@ export class Worker extends EventEmitter {
       }
     } else if (ev.type === 'control_request' && ev.request?.subtype === 'can_use_tool') {
       const req = { id: ev.request_id, tool: ev.request.tool_name, input: ev.request.input ?? {} };
-      (this.permRequests ??= []).push(req);
-      this.pushLine(`[skylla] PERMISSION NEEDED: [${req.tool}] ${summarizeInput(req.input, this.cwd)}`);
+      if (req.tool === 'AskUserQuestion') {
+        (this.permRequests ??= []).push(req);
+        this.pushLine(`[skylla] QUESTION for you: pick an option on this tile, or type /answer <text> (/deny skips)`);
+      } else if (this.effectiveMode === 'bypassPermissions') {
+        // the CLI still asks for a few things in bypass (its own safety checks); the user
+        // chose bypass for this session, so answer for them and leave a visible trace.
+        // skylla's deny rules are evaluated before this point and still block.
+        this.replyPermission(req, true);
+        this.pushLine(`[skylla] bypass: auto-allowed [${req.tool}] ${summarizeInput(req.input, this.cwd)}`);
+      } else {
+        (this.permRequests ??= []).push(req);
+        this.pushLine(`[skylla] PERMISSION NEEDED: [${req.tool}] ${summarizeInput(req.input, this.cwd)}`);
+      }
     } else if (ev.type === 'rate_limit_event' && ev.rate_limit_info) {
       this.emit('ratelimit', ev.rate_limit_info); // fresh plan usage, sent with every API call
     } else if (ev.type === 'result') {
@@ -387,21 +412,49 @@ export class Worker extends EventEmitter {
   }
 
   // Answer the oldest pending can_use_tool prompt (wire shape verified against cli.js).
-  respondPermission(allow) {
-    const req = this.permRequests?.shift();
+  // An AskUserQuestion is answered with answers ({ [question text]: label(s) }); a bare
+  // allow would hand the model an empty answer, so it's refused with a hint instead.
+  respondPermission(allow, answers) {
+    const req = this.permRequests?.[0];
     if (!req || !this.canWrite) return;
+    const isQ = req.tool === 'AskUserQuestion';
+    if (isQ && allow && !answers) {
+      this.pushLine('[skylla] this is a question: pick an option on the tile or /answer <text> (/deny skips it)');
+      this.emit('update');
+      return;
+    }
+    this.permRequests.shift();
+    this.replyPermission(req, allow, answers);
+    if (isQ && allow) for (const [q, a] of Object.entries(answers)) this.pushLine(`[skylla] answered: ${q.slice(0, 80)} -> ${a}`);
+    else this.pushLine(`[skylla] ${allow ? 'allowed' : isQ ? 'skipped question' : 'denied'}: [${req.tool}]`);
+    this.emit('update');
+  }
+
+  // "/answer <text>": the same free-text reply to every question in the pending ask
+  answerAll(text) {
+    const req = this.permRequests?.[0];
+    if (req?.tool !== 'AskUserQuestion') return false;
+    const answers = {};
+    for (const q of askQuestions(req.input)) answers[q.question] = text;
+    this.respondPermission(true, answers);
+    return true;
+  }
+
+  replyPermission(req, allow, answers) {
+    if (!this.canWrite) return;
+    const isQ = req.tool === 'AskUserQuestion';
     this.writeToClaude(JSON.stringify({
       type: 'control_response',
       response: {
         subtype: 'success',
         request_id: req.id,
         response: allow
-          ? { behavior: 'allow', updatedInput: req.input }
-          : { behavior: 'deny', message: 'Denied by the user in skylla.' },
+          ? { behavior: 'allow', updatedInput: answers ? { ...req.input, answers } : req.input }
+          : { behavior: 'deny', message: isQ
+            ? 'The user skipped this question. Proceed with your best judgment, or ask again in plain text if you are truly blocked.'
+            : 'Denied by the user in skylla.' },
       },
     }) + '\n');
-    this.pushLine(`[skylla] ${allow ? 'allowed' : 'denied'}: [${req.tool}]`);
-    this.emit('update');
   }
 
   // Replay the session's saved transcript into the panel (see util/transcript.js).

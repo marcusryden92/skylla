@@ -86,8 +86,22 @@ input.addEventListener('keydown', e => {
   if (e.key === 'Escape') { suggest.style.display = 'none'; sugItems = []; return; }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault(); // Shift+Enter inserts a newline instead
+    // a pending question on the session this message would go to: the text is the answer
+    const asker = permTarget();
+    if (asker?.perm.questions) {
+      const m = input.value.match(/^\s*@(\S+)\s+([\s\S]*)$/);
+      const toAsker = m ? m[1].toLowerCase() === asker.name.toLowerCase() : asker.name === 'orch';
+      const answer = (m ? m[2] : input.value).trim();
+      if (toAsker && answer && !answer.startsWith('/')) { // slash commands still run as commands
+        fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: '@' + asker.name + ' /answer ' + answer }) });
+        input.value = '';
+        updateMirror();
+        return;
+      }
+    }
     if (/^\s*(@\S+\s*)?$/.test(input.value)) { // nothing typed: Enter = Allow
       const w = permTarget();
+      if (w?.perm.questions) return; // a question needs an answer, not an allow
       if (w) {
         fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: '@' + w.name + ' /allow' }) });
         input.value = '';

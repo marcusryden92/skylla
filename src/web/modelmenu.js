@@ -43,7 +43,8 @@ function permDetail(d) {
 function updatePermHint() {
   if (!lastState || lastState.launcher) return;
   const w = permTarget();
-  const hint = w ? 'Enter to allow ' + w.name + ': [' + w.perm.tool + '] ' + permDetail(w.perm.detail).slice(0, 80) : CHAT_PLACEHOLDER;
+  const hint = w?.perm.questions ? w.name + ' asks: ' + w.perm.detail.slice(0, 90) + '  (pick on its tile, or type an answer)'
+    : w ? 'Enter to allow ' + w.name + ': [' + w.perm.tool + '] ' + permDetail(w.perm.detail).slice(0, 80) : CHAT_PLACEHOLDER;
   if (input.placeholder !== hint) input.placeholder = hint;
 }
 
