@@ -63,6 +63,7 @@ export function applyMax() {
 export function toggleMax(name) {
   maximized = maximized === name ? null : name;
   applyMax();
+  if (lastState) render(lastState); // re-dock the composer into the maximized tile
 }
 
 export function panelFor(name, container, big) {
@@ -110,6 +111,15 @@ export function panelFor(name, container, big) {
       for (const b of el.querySelectorAll('.pb-diff,.pb-kill')) b.remove();
     el.querySelector('.pb-max').addEventListener('click', () => toggleMax(name));
     head.addEventListener('dblclick', e => { if (!e.target.closest('.pb')) toggleMax(name); });
+    // cramped header (narrow tile): hovering it shows the full info line in a floating bar
+    head.addEventListener('mouseenter', () => {
+      if (el.clientWidth >= 560) return; // nothing is hidden at this width
+      clearTimeout(tiTimer);
+      tiTimer = setTimeout(() => showTileInfo(name, head), 150);
+    });
+    head.addEventListener('mouseleave', hideTileInfo);
+    head.addEventListener('mousedown', hideTileInfo);
+    head.addEventListener('dragstart', hideTileInfo);
     el.querySelector('.pb-id')?.addEventListener('click', () => {
       const id = targets().find(t => t.name === name)?.sessions?.at(-1);
       if (id) navigator.clipboard.writeText(id);
@@ -267,6 +277,39 @@ function updatePin(p) {
   }
   p.pin.hidden = !show;
 }
+
+// --- hover info bar: the full header line for tiles too narrow to show it ---
+const tileinfo = document.createElement('div');
+tileinfo.id = 'tileinfo';
+tileinfo.hidden = true;
+document.body.appendChild(tileinfo);
+let tiTimer = null;
+
+function tileInfoText(name) {
+  if (name === '::shell') return 'shell · shared console of every session';
+  if (name === '::git') return 'git · read-only history of this repo';
+  const w = [lastState?.orchestrator, ...(lastState?.workers ?? [])].find(x => x?.name === name);
+  if (!w) return name;
+  return [
+    w.name,
+    `${w.label} ${w.mult.toFixed(1)}x gen${w.generation}`,
+    `$${w.cost.toFixed(2)}`,
+    `ctx ${w.contextPct}%`,
+    w.burn > 0 ? `$${w.burn.toFixed(2)}/min` : null,
+    w.stalled && w.status === 'running' ? 'stalled' : w.status,
+    (w.sessions ?? []).at(-1)?.slice(0, 8),
+  ].filter(Boolean).join(' · ');
+}
+
+function showTileInfo(name, head) {
+  tileinfo.textContent = tileInfoText(name);
+  tileinfo.hidden = false;
+  const r = head.getBoundingClientRect();
+  tileinfo.style.top = r.bottom + 4 + 'px';
+  tileinfo.style.left = '0px'; // park it, measure, then clamp into the viewport
+  tileinfo.style.left = Math.max(8, Math.min(r.left, window.innerWidth - tileinfo.offsetWidth - 8)) + 'px';
+}
+function hideTileInfo() { clearTimeout(tiTimer); tileinfo.hidden = true; }
 
 // remove the panels of sessions that no longer exist
 export function prunePanels(alive) {

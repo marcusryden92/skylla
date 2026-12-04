@@ -1,7 +1,8 @@
 // The render loop: every server snapshot repaints the whole dashboard from scratch.
-import { grid } from './dom.js';
+import { grid, input } from './dom.js';
 import { tree, leavesOf, computeRects, syncLayout, renderGutters, adoptLayout } from './layout.js';
-import { applyMax, panelFor, renderWorker, prunePanels } from './panel.js';
+import { applyMax, panelFor, renderWorker, prunePanels, panels, maximized } from './panel.js';
+import { autosize } from './input.js';
 import { renderPlanUsage } from './statusbar.js';
 import { renderShell, renderGit } from './tiles.js';
 import { ensureTrust, renderLauncher } from './launcher.js';
@@ -11,6 +12,20 @@ import { notifyTransitions } from './notify.js';
 import { updateModelBtn } from './modelmenu.js';
 
 export let lastState = null;
+
+// The composer docks to the bottom of the orchestrator tile (or the maximized
+// one, so it never hides behind a fullscreen panel); start screen: window bottom.
+const inputbar = document.getElementById('inputbar');
+function dockInput() {
+  const target = (maximized && panels.get(maximized)?.el) || panels.get('orch')?.el || null;
+  if (inputbar.parentElement === (target ?? document.body)) return;
+  const hadFocus = document.activeElement === input;
+  if (target) target.appendChild(inputbar);
+  else document.body.insertBefore(inputbar, document.getElementById('statusbar'));
+  if (hadFocus) input.focus();
+  autosize();
+  setTimeout(autosize, 300); // re-wrap once the tile's size transition settles
+}
 
 let uiVersionSeen = null;
 let trustCheckedCwd = null; // the folder whose workspace trust was last checked
@@ -29,12 +44,16 @@ export function render(s) {
   const rects = computeRects(tree, { x: 0, y: 0, w: 100, h: 100 }, {});
 
   const alive = new Set();
-  const placePanel = (p, r) => {
+  const gridW = grid.clientWidth || 1600;
+  const placePanel = (p, r, name) => {
     if (!r) return;
     p.el.style.left = `calc(${r.x}% + 3px)`;
     p.el.style.top = `calc(${r.y}% + 3px)`;
     p.el.style.width = `calc(${r.w}% - 6px)`;
     p.el.style.height = `calc(${r.h}% - 6px)`;
+    // narrow tiles shed header detail; a maximized tile spans the window instead
+    const pxW = name === maximized ? Infinity : gridW * r.w / 100 - 6;
+    for (const t of [560, 500, 440, 360, 300, 230]) p.el.classList.toggle('w-lt-' + t, pxW < t);
     if (!p.el.dataset.laid) {
       p.el.dataset.laid = '1';
       requestAnimationFrame(() => p.el.classList.add('ready')); // no transition on first placement
@@ -44,24 +63,25 @@ export function render(s) {
     alive.add(w.name);
     const p = panelFor(w.name, grid);
     if (w.name === 'orch') p.el.classList.add('orchp');
-    placePanel(p, rects[w.name]); // size before render: scroll math needs real geometry
+    placePanel(p, rects[w.name], w.name); // size before render: scroll math needs real geometry
     renderWorker(p, w);
   }
   if ([...leavesOf(tree)].some(l => l.name === '::shell')) {
     alive.add('::shell');
     const p = panelFor('::shell', grid);
-    placePanel(p, rects['::shell']);
+    placePanel(p, rects['::shell'], '::shell');
     renderShell(p, s);
   }
   if ([...leavesOf(tree)].some(l => l.name === '::git')) {
     alive.add('::git');
     const p = panelFor('::git', grid);
-    placePanel(p, rects['::git']);
+    placePanel(p, rects['::git'], '::git');
     renderGit(p);
   }
   prunePanels(alive);
   renderGutters();
   applyMax();
+  dockInput();
 
   renderPlan(s);
   const running = s.workers.filter(w => w.status === 'running').length;

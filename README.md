@@ -45,7 +45,7 @@ Messages go to the orchestrator by default. Prefix `@name` or
 
 | command | effect |
 |---|---|
-| `/model <m>` | switch that session's model, keeping the conversation (also the model button next to the paperclip) |
+| `/model <m>` | switch that session's model, keeping the conversation (also the model button under the input box) |
 | `/effort <level>` | low · medium · high · xhigh · max; reopens the same session, conversation kept |
 | `/handoff [m]` | controlled compaction: handoff file → fresh context, optionally on another model (aliases: `/recycle`, `/pipe`) |
 | `/clear` | hard context reset, no handoff (workers only) |
@@ -80,6 +80,12 @@ Unknown slash commands pass through to the Claude session itself.
   `⛶` maximize · `✕` kill.
 - **Shell** button: shared console tile with every Bash command + output,
   color-tagged by session.
+- **Procs** button: every related process on the machine — skylla windows,
+  session hosts, claude sessions, dashboard windows, tunnels — with the stale
+  ones flagged and killable (singly or all at once).
+- The input box docks to the bottom of the orchestrator tile (or the
+  maximized one); narrow tiles shed header detail — hover a cramped header
+  for the full info line.
 - **Open Folder**: native picker → choose model → New Window / This Window /
   Resume Last Run.
 - Uploads: drop files on a panel, paste screenshots, or use the paperclip

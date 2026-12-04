@@ -17,16 +17,16 @@ export function listInstances() {
     let r;
     try { r = JSON.parse(readFileSync(file, 'utf8')); } catch { continue; }
     try { process.kill(r.pid, 0); } catch { try { unlinkSync(file); } catch {} continue; }
-    out.push({ pid: r.pid, port: r.port, token: r.token, cwd: r.cwd, startedAt: r.startedAt, self: r.pid === process.pid });
+    out.push({ pid: r.pid, port: r.port, token: r.token, cwd: r.cwd, runId: r.runId ?? null, startedAt: r.startedAt, self: r.pid === process.pid });
   }
   return out.sort((a, b) => a.startedAt - b.startedAt);
 }
 
 // Write (or rewrite) this process's entry.
-export function registerInstance({ port, token, cwd, startedAt }) {
+export function registerInstance({ port, token, cwd, runId, startedAt }) {
   try {
     mkdirSync(regDir(), { recursive: true });
-    writeFileSync(regFile(), JSON.stringify({ pid: process.pid, port, token, cwd, startedAt }));
+    writeFileSync(regFile(), JSON.stringify({ pid: process.pid, port, token, cwd, runId: runId ?? null, startedAt }));
   } catch { /* best effort */ }
 }
 

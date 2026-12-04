@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { isTrusted, trustDir } from '../trust.js';
 import { listRuns } from '../runs.js';
 import { listInstances } from '../util/instances.js';
+import { scanProcesses, buildProcReport, killTree } from '../util/procs.js';
 import { branchDiff, mergeBranch, discardBranch, gitGraph } from '../util/git.js';
 import { readTranscript } from '../util/transcript.js';
 import { state, ctx, layoutFile, saveManifest, sessionByName, sysToOrch } from './context.js';
@@ -16,10 +17,33 @@ export function spawnSelf(args, opts = {}) {
   spawn(process.execPath, [ctx.entry, ...args], { detached: true, stdio: 'ignore', ...opts }).unref();
 }
 
+// pids the Procs dialog may kill: only ever what the latest scan reported
+let killablePids = new Set();
+
 export const handlers = {
   onInput: handleUserInput,
   onStart: opts => startFromLauncher(opts),
   onInstances: listInstances,
+  // Procs dialog: census of related processes (windows, hosts, claudes)
+  onProcs: cb => scanProcesses(procs => {
+    const sessions = [state.orchestrator, ...state.workers].filter(Boolean);
+    const { report, killable } = buildProcReport({
+      procs,
+      scanOk: !!procs,
+      instances: listInstances(),
+      self: { pid: process.pid, runId: ctx.runId, cwd: state.cwd },
+      attachedHostPids: new Set(sessions.map(w => w.link?.hostPid).filter(Boolean)),
+      attachedNames: new Set(sessions.filter(w => w.proc).map(w => w.name)),
+      directPids: new Set(sessions.map(w => (w.direct && w.proc?.pid) || null).filter(Boolean)),
+    });
+    killablePids = killable;
+    cb(report);
+  }),
+  onProcKill: (pid, cb) => {
+    if (!killablePids.has(pid) || pid === process.pid)
+      return cb({ ok: false, text: `pid ${pid} is not in the last scan - refresh and retry` });
+    killTree(pid, cb);
+  },
   // folder tab ✕: sessions stay in their hosts; the 'exit' handler drops the registry file
   onQuit: () => {
     saveManifest(); // no-op on the start screen

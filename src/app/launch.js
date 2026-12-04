@@ -53,6 +53,7 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
     ctx.runId = newRunId();
   }
   state.runDir = join(state.cwd, '.skylla', 'runs', ctx.runId);
+  ctx.writeInstanceReg(); // re-register with the run this window now owns
   prepareRunDir();
   state.launcher = false;
   if (manifest) {

@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { maximized, toggleMax } from './panel.js';
 import { render } from './render.js';
 import { modal, qrModal, runsModal } from './modals.js';
+import { procsModal } from './procs.js';
 import { viewer } from './viewer.js';
 import './layout.js';
 import './statusbar.js';
@@ -39,6 +40,7 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (!viewer.hidden) { viewer.hidden = true; return; }
   if (!qrModal.hidden) { qrModal.hidden = true; return; }
+  if (!procsModal.hidden) { procsModal.hidden = true; return; }
   if (!runsModal.hidden) { runsModal.hidden = true; return; }
   if (!modal.hidden) { modal.hidden = true; return; }
   if (maximized) toggleMax(maximized);

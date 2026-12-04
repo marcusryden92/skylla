@@ -34,7 +34,7 @@ export async function startDashboard() {
   // instance registry: lets each dashboard show tabs for the other skylla windows
   const dashPort = new URL(url).port;
   const startedAt = Date.now();
-  ctx.writeInstanceReg = () => registerInstance({ port: dashPort, token, cwd: state.cwd, startedAt });
+  ctx.writeInstanceReg = () => registerInstance({ port: dashPort, token, cwd: state.cwd, runId: ctx.runId, startedAt });
   ctx.writeInstanceReg();
   process.on('exit', unregisterInstance);
 

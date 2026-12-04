@@ -33,11 +33,12 @@ function updateMirror() {
   mirror.scrollTop = input.scrollTop;
 }
 
-// grow with the text up to max-height (CSS), then scroll
+// grow with the text up to max-height (CSS; smaller when docked in a tile), then scroll
 export function autosize() {
   input.style.height = 'auto';
-  const max = window.innerHeight * 0.4;
-  const h = input.scrollHeight + 2; // + borders
+  const max = parseFloat(getComputedStyle(input).maxHeight) || window.innerHeight * 0.4;
+  // the mirror is what the user actually reads: size to whichever is taller
+  const h = Math.max(input.scrollHeight, mirror.scrollHeight);
   input.style.height = Math.min(h, max) + 'px';
   input.style.overflowY = h > max ? 'auto' : 'hidden';
 }

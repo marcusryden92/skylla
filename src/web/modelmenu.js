@@ -1,8 +1,8 @@
 import { esc } from './util.js';
 import { api } from './api.js';
-import { input, mirror } from './dom.js';
+import { input } from './dom.js';
 import { lastState } from './render.js';
-import { targets, autosize } from './input.js';
+import { targets } from './input.js';
 import { CHAT_PLACEHOLDER, launcherModel, setLauncherModel, launcherEffort, setLauncherEffort } from './launcher.js';
 
 // --- model / effort switcher (button left of the paperclip) ---
@@ -53,19 +53,11 @@ export function updateModelBtn() {
   if (lastState?.launcher) label = launcherModel + (launcherEffort ? ' · ' + launcherEffort : '');
   else {
     const t = switchTarget();
-    if (!t) { modelBtn.hidden = true; fitInputPadding(); return; }
+    if (!t) { modelBtn.hidden = true; return; }
     label = (t.label ?? '?') + (t.effort ? ' · ' + t.effort : '');
   }
   modelBtn.hidden = false;
-  if (modelBtn.textContent !== label + ' ▾') { modelBtn.textContent = label + ' ▾'; fitInputPadding(); }
-}
-
-// keep typed text clear of the two buttons; #mirror must wrap identically
-function fitInputPadding() {
-  const pad = (modelBtn.hidden ? 0 : modelBtn.offsetWidth + 8) + 38;
-  input.style.paddingRight = pad + 'px';
-  mirror.style.paddingRight = pad + 'px';
-  autosize();
+  if (modelBtn.textContent !== label + ' ▾') modelBtn.textContent = label + ' ▾';
 }
 
 function renderModelMenu() {

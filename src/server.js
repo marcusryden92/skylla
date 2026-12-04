@@ -11,7 +11,7 @@ import { readBody, sendJson } from './util/http.js';
 
 const requireCjs = createRequire(import.meta.url);
 
-export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, onInstances, onQuit, host = '127.0.0.1', port = 0, token = null }) {
+export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, onInstances, onQuit, onProcs, onProcKill, host = '127.0.0.1', port = 0, token = null }) {
   // the dashboard UI: index.html plus the stylesheet and ES modules it loads
   const webDir = join(dirname(fileURLToPath(import.meta.url)), 'web');
   const htmlPath = join(webDir, 'index.html');
@@ -109,6 +109,20 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       // read-only history for the dashboard's git tile
       const send = out => sendJson(res, out ?? { ok: false, text: 'unavailable' });
       if (onGitTree) onGitTree(send); else send(null);
+    } else if (u.pathname === '/procs' && req.method === 'GET') {
+      // process census with kill power behind it: this machine's clients only
+      if (!isLocal) { res.writeHead(403).end('local only'); return; }
+      const send = out => sendJson(res, out ?? { ok: false, text: 'unavailable' });
+      if (onProcs) onProcs(send); else send(null);
+    } else if (u.pathname === '/prockill' && req.method === 'POST') {
+      if (!isLocal) { res.writeHead(403).end('local only'); return; }
+      readBody(req, res, body => {
+        let pid = null;
+        try { pid = Number(JSON.parse(body).pid); } catch { /* bad payload */ }
+        const send = out => sendJson(res, out ?? { ok: false, text: 'unavailable' });
+        if (Number.isInteger(pid) && pid > 0 && onProcKill) onProcKill(pid, send);
+        else send({ ok: false, text: 'bad pid' });
+      });
     } else if (u.pathname === '/instances' && req.method === 'GET') {
       // local only: the list carries the other instances' auth tokens
       if (!isLocal) { res.writeHead(403).end('local only'); return; }

@@ -30,6 +30,7 @@
     <button id="git-btn" title="toggle a read-only git history tile">Git</button>
     <button id="resume-btn" title="resume this folder's latest run in a new window">Resume</button>
     <button id="restart-btn" title="restart the skylla backend; sessions keep running in their hosts">Restart</button>
+    <button id="procs-btn" title="all skylla windows, session hosts and claude processes — kill the stale ones">Procs</button>
     <button id="remote-btn" title="expose this dashboard over the internet (cloudflared tunnel)">Remote</button>
     <button id="qr-btn" hidden title="scan with your phone to open the dashboard">QR</button>
     <span class="lbl">Orch</span>
@@ -172,18 +173,35 @@
       <button id="runs-cancel">Cancel</button>
     </div>
   </div>
+  <div id="procsmodal" hidden>
+    <div id="procs-box">
+      <h3>Related processes <span class="dim" id="procs-note"></span></h3>
+      <div id="procs-list"></div>
+      <div id="procs-row">
+        <button id="procs-killstale" hidden>Kill all stale</button>
+        <span class="spacer"></span>
+        <button id="procs-refresh">Refresh</button>
+        <button id="procs-close">Close</button>
+      </div>
+    </div>
+  </div>
   <div id="inputbar">
-    <div id="inputwrap">
+    <div id="composer">
       <div id="suggest"></div>
-      <div id="mirror"></div>
-      <textarea id="prompt" rows="1" placeholder="message the orchestrator — prefix @w1 or @<session-id> to target a worker · Shift+Enter for a new line" autofocus></textarea>
-      <button id="modelbtn" title="switch model / effort for the targeted session"></button>
       <div id="modelmenu" hidden></div>
-      <button id="attach" title="upload a file (goes to @target or orchestrator)">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
-        </svg>
-      </button>
+      <div id="inputwrap">
+        <div id="mirror"></div>
+        <textarea id="prompt" rows="1" placeholder="message the orchestrator — prefix @w1 or @<session-id> to target a worker · Shift+Enter for a new line" autofocus></textarea>
+      </div>
+      <div id="inputtools">
+        <button id="attach" title="upload a file (goes to @target or orchestrator)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+          </svg>
+        </button>
+        <span class="spacer"></span>
+        <button id="modelbtn" title="switch model / effort for the targeted session"></button>
+      </div>
       <input id="fileinput" type="file" multiple hidden>
     </div>
   </div>

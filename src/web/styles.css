@@ -140,12 +140,13 @@ body {
 }
 #drophint[hidden] { display: none; }
 
-/* maximize: one panel over the whole grid area (Esc or ⛶ to restore) */
+/* maximize: one panel over the whole grid area (Esc or ⛶ to restore);
+   the composer docks inside the maximized tile, so only the statusbar stays below */
 .panel.max {
   position: fixed !important;
   top: 44px !important; left: 8px !important;
   width: auto !important; height: auto !important;
-  right: 8px; bottom: 104px;
+  right: 8px; bottom: 40px;
   z-index: 50;
   box-shadow: 0 12px 48px rgba(0,0,0,.6);
 }
@@ -205,6 +206,29 @@ body {
   border-radius: 4px;
 }
 .pb:hover { color: var(--accent); background: var(--btn); }
+
+/* --- crowded layouts: headers shed detail as tiles narrow (least useful first);
+   hovering a cramped header shows the full line in the floating #tileinfo bar.
+   The w-lt-* classes are set from tile geometry in render.js (container queries
+   on .panel sent Blink layout into a non-terminating loop). --- */
+.panel.w-lt-560 .head .ctxpct { display: none; } /* the ctx bar below still shows it */
+.panel.w-lt-500 .head .burn { display: none; }
+.panel.w-lt-440 .head > .meta { display: none; }
+.panel.w-lt-360 .head { gap: 5px; padding: 4px 6px; }
+.panel.w-lt-360 .head .cost { display: none; }
+.panel.w-lt-360 .tag { padding: 1px 6px; }
+.panel.w-lt-300 .head .pb-id, .panel.w-lt-300 .head .pb-tx,
+.panel.w-lt-300 .head .pb-diff, .panel.w-lt-300 .head .pb-stop { display: none; }
+.panel.w-lt-300 .btns { margin-left: 2px; }
+.panel.w-lt-230 .status { font-size: 0; }           /* status shrinks to its colored dot */
+.panel.w-lt-230 .status::before { content: "●"; font-size: 11px; }
+#tileinfo {
+  position: fixed; z-index: 120; pointer-events: none;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+  padding: 4px 10px; font-size: 12px; color: var(--text);
+  box-shadow: 0 6px 18px rgba(0,0,0,.5); white-space: nowrap;
+}
+#tileinfo[hidden] { display: none; }
 
 /* --- open-folder modal --- */
 #modal {
@@ -269,6 +293,45 @@ body {
   background: var(--btn); border: 1px solid var(--border); border-radius: 6px;
   color: var(--text); font: inherit; font-size: 12px; padding: 4px 14px; cursor: pointer;
 }
+
+/* --- processes dialog: windows, session hosts, orphans --- */
+#procsmodal { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 100; }
+#procsmodal[hidden] { display: none; }
+#procs-box {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 16px 18px; min-width: 680px; max-width: 92vw; max-height: 78vh;
+  display: flex; flex-direction: column; gap: 10px;
+}
+#procs-box h3 { margin: 0; font-size: 14px; color: var(--accent); display: flex; gap: 10px; align-items: baseline; }
+#procs-box .dim { color: var(--dim); font-weight: 400; font-size: 12px; }
+#procs-list { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; min-height: 60px; }
+.proc-sec { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; margin-top: 8px; }
+.proc-sec:first-child { margin-top: 0; }
+.proc-row {
+  display: flex; gap: 10px; align-items: center; white-space: nowrap;
+  padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px;
+}
+.proc-row.stale { border-color: rgba(248,113,113,.5); }
+.proc-row .tag { font-size: 11px; flex: none; }
+.proc-row .grow { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.proc-row b { color: var(--text); font-weight: 600; }
+.proc-row .st-stale { color: #f87171; font-weight: 700; flex: none; }
+.proc-row .st-ok { color: #4ade80; flex: none; }
+.proc-row .st-dim { color: var(--dim); flex: none; }
+.proc-kill {
+  flex: none; background: var(--btn); border: 1px solid var(--border); border-radius: 5px;
+  color: var(--text); font: inherit; font-size: 11px; padding: 2px 10px; cursor: pointer;
+}
+.proc-kill:hover { border-color: #f87171; color: #f87171; }
+#procs-row { display: flex; gap: 8px; align-items: center; }
+#procs-row .spacer { flex: 1; }
+#procs-row button {
+  background: var(--btn); border: 1px solid var(--border); border-radius: 6px;
+  color: var(--text); font: inherit; font-size: 12px; padding: 4px 14px; cursor: pointer;
+}
+#procs-row button:hover { border-color: var(--link); }
+#procs-row #procs-killstale { border-color: rgba(248,113,113,.6); color: #f87171; }
+#procs-row #procs-killstale:hover { border-color: #f87171; }
 
 /* --- spend gate: plan approval bar --- */
 #planbar {
@@ -557,30 +620,42 @@ body {
   padding: 0 10px 8px 10px;
   background: var(--bg);
 }
-#inputwrap { position: relative; flex: 1; }
+/* docked: the composer rides at the bottom of a tile (orchestrator, or the maximized one) */
+.panel #inputbar { padding: 6px; background: none; border-top: 1px solid var(--border); }
+#composer {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+#composer:focus-within { border-color: var(--link); }
+.panel #composer { background: var(--bg); }
+#inputwrap { position: relative; }
+/* toolkit row under the textbox */
+#inputtools { display: flex; align-items: center; gap: 4px; padding: 2px 6px 5px; }
+#inputtools .spacer { flex: 1; }
 #attach {
-  position: absolute;
-  right: 8px;
-  bottom: 5px; /* stays on the last row as the box grows */
   background: none;
   border: none;
   color: var(--dim);
   cursor: pointer;
-  padding: 4px;
-  border-radius: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
   display: flex;
-  z-index: 2;
 }
 #attach:hover { color: var(--accent); background: var(--btn); }
-/* model/effort switcher for the targeted session, left of the paperclip */
+/* model/effort switcher for the targeted session, right end of the toolkit row */
 #modelbtn {
-  position: absolute; right: 38px; bottom: 5px; z-index: 2;
-  background: var(--btn); border: 1px solid var(--border); border-radius: 5px;
+  background: none; border: 1px solid transparent; border-radius: 5px;
   color: var(--dim); font: inherit; font-size: 12px; padding: 2px 8px; cursor: pointer; white-space: nowrap;
 }
 #modelbtn:hover, #modelbtn.open { color: var(--accent); border-color: var(--link); }
 #modelmenu {
-  position: absolute; right: 30px; bottom: calc(100% + 6px); z-index: 20;
+  position: absolute; right: 6px; bottom: calc(100% + 6px); z-index: 30;
   min-width: 230px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
   padding: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.5); display: flex; flex-direction: column; gap: 6px;
 }
@@ -596,37 +671,37 @@ body {
 #modelmenu .mm-opt.cur { border-color: var(--link); background: var(--sel); color: var(--link); font-weight: 700; }
 #modelmenu label { display: flex; gap: 6px; align-items: center; color: var(--dim); font-size: 12px; padding: 0 4px; cursor: pointer; }
 #modelmenu .mm-hint { color: var(--dim); font-size: 11px; padding: 0 4px; }
-#inputbar textarea#prompt {
+/* the textarea and its color mirror MUST share font, line-height, padding and
+   wrapping exactly, or the last line crops as the box grows. line-height comes
+   AFTER `font` (the shorthand resets line-height to the inherited one) and is
+   a whole px (textareas round fractional line-heights differently than divs). */
+#inputwrap textarea#prompt, #mirror {
+  font: inherit;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px 12px 2px;
+  border: none;
+}
+#inputwrap textarea#prompt {
   display: block;
   width: 100%;
   resize: none;
   overflow-y: hidden;           /* grows instead; scrolls only past max-height */
   max-height: 40vh;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: none;
   color: transparent;           /* text rendered by #mirror so @target can be colored */
   caret-color: var(--text);
-  font: inherit;
-  padding: 8px 38px 8px 12px;
   outline: none;
   scrollbar-width: none;        /* a scrollbar would shift wrapping vs #mirror */
 }
-#inputbar textarea#prompt::-webkit-scrollbar { display: none; }
-#inputbar textarea#prompt:focus { border-color: var(--link); }
-#inputbar textarea#prompt::placeholder { color: var(--dim); }
+.panel #inputwrap textarea#prompt { max-height: 25vh; } /* a tile is smaller than the window */
+#inputwrap textarea#prompt::-webkit-scrollbar { display: none; }
+#inputwrap textarea#prompt::placeholder { color: var(--dim); }
 #mirror {
   position: absolute;
   inset: 0;
-  padding: 8px 38px 8px 12px;
-  border: 1px solid transparent; /* mirror the input's border box exactly */
   color: var(--text);
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
   overflow: hidden;
   pointer-events: none;
 }
@@ -637,7 +712,8 @@ body {
   position: absolute;
   bottom: calc(100% + 6px);
   left: 0;
-  min-width: 340px;
+  min-width: min(340px, 100%);
+  z-index: 30;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 8px;
