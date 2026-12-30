@@ -1,6 +1,6 @@
 import { resolveClaudeCommand } from '../claude-bin.js';
 import { contextLimitFor } from '../pricing.js';
-import { readHistory, readTranscript } from '../util/transcript.js';
+import { readHistory, readTranscript, firstUserMessage } from '../util/transcript.js';
 import { ClaudeSession } from './claude/session.js';
 import { MODEL_ALIASES, ORCHESTRATOR_PROMPT, WORKER_PROMPT } from './claude/policy.js';
 
@@ -29,5 +29,5 @@ registerProvider({
   prompts: { orchestrator: ORCHESTRATOR_PROMPT, worker: WORKER_PROMPT },
   capabilities: { attach: true, resume: true, effort: 'restart', model: true, mode: true },
   createSession: options => new ClaudeSession(options),
-  readHistory, readTranscript, contextLimitFor,
+  readHistory, readTranscript, firstUserMessage, contextLimitFor,
 });

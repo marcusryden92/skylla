@@ -36,6 +36,7 @@ export function handleUserInput(text) {
     if (!state.pendingPlan) state.orchestrator?.pushLine('[skylla] no plan pending approval');
     else {
       state.planApproved = true;
+      saveManifest();
       state.orchestrator?.pushLine('[skylla] plan APPROVED');
       sysToOrch('Plan APPROVED by the user. Proceed with the approved spawns.');
     }
@@ -47,6 +48,7 @@ export function handleUserInput(text) {
     else {
       state.pendingPlan = null;
       state.planApproved = false;
+      saveManifest();
       state.orchestrator?.pushLine('[skylla] plan REJECTED');
       sysToOrch(`Plan REJECTED by the user${rj[1] ? `: ${rj[1]}` : ''}. Revise and emit a new @@PLAN.`);
     }

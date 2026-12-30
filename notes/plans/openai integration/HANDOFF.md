@@ -4,9 +4,9 @@
 
 ## Current
 
-- **Completed** — 1.1 · Extract the provider interface.
-- **Next** — [1.2 · Persist provider identity](1.2-run-identity.md). Add a versioned manifest reader and writer shared by both launch paths.
-- **Watch for** — The orchestrator still uses Claude prompt exports. Model selection, usage polling and dashboard trust are still Claude-specific. Keep selection private until verified.
+- **Completed** — 1.2 · Persist provider identity.
+- **Next** — [2.0 · Connect to Codex over stdio](2.0-codex-session.md). Check the stable CLI schema and build the stdio client with an offline test peer.
+- **Watch for** — An interrupted orchestrator startup with no confirmed ID blocks resume. Keep the new Codex adapter private while policies and recovery remain unfinished.
 
 ## History
 
@@ -37,6 +37,15 @@
 - **Verification** — `npm.cmd test` passed both smoke tests and eight offline tests including the common contract in `test/providers.test.js`.
 - **Risks or blockers** — The orchestrator still uses Claude prompt exports. Model selection, usage polling and dashboard trust are still Claude-specific. Keep selection private until verified.
 - **Next** — [1.2 · Persist provider identity](1.2-run-identity.md). Add a versioned manifest reader and writer shared by both launch paths.
+
+### 1.2 · Persist provider identity · 2026-12-30
+
+- **Base and commit** — `979abf4` → `Preserve provider identity across run and session recovery`
+- **Changes** — Centralized manifest validation and atomic writes, saved plan state and session opening markers, and scoped history and reporting to the owning provider.
+- **Decisions** — Legacy `{"orchestrator":{"sessions":["a"]}}` reads as `{"schemaVersion":1,"provider":"claude","orchestrator":{"provider":"claude","sessions":["a"]},"workers":[],"planApproved":true,"pendingPlan":null}`. New plans persist approval explicitly. Listing never rewrites data.
+- **Verification** — `npm.cmd test` passed both smoke tests and 11 tests, including `test/manifest.test.js` for mixed ownership, interruption, history, weekly totals and approval recovery.
+- **Risks or blockers** — An interrupted orchestrator startup with no confirmed ID blocks resume. Keep the new Codex adapter private while policies and recovery remain unfinished.
+- **Next** — [2.0 · Connect to Codex over stdio](2.0-codex-session.md). Check the stable CLI schema and build the stdio client with an offline test peer.
 
 ## Entry template
 

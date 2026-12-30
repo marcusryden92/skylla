@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Entry point: parse the command line, pick the run, start a UI, start the sessions.
 // The moving parts live in app/ (stateful, share app/context.js) and util/ (pure helpers).
-import { readFileSync, existsSync } from 'node:fs';
+import { readManifest } from './manifest.js';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listRuns, newRunId } from './runs.js';
@@ -21,8 +22,8 @@ if (cli.task === 'runs') {
   const list = listRuns(runsDir);
   if (!list.length) { console.log(`no runs in ${runsDir}`); process.exit(0); }
   list.forEach((r, i) => {
-    const model = String(r.orch).replace('claude-', '').replace(/-[0-9].*$/, '');
-    console.log(`${r.id}  ${r.cost.toFixed(2)}eq  orch:${model}  replies:${r.replies}  ${r.title.slice(0, 70)}${i === 0 ? '  <- most recent (default for resume)' : ''}`);
+    const model = r.provider === 'claude' ? String(r.orch).replace('claude-', '').replace(/-[0-9].*$/, '') : r.orch;
+    console.log(`${r.id}  ${r.cost.toFixed(2)}eq  ${r.provider ?? 'unknown'}  orch:${model}  replies:${r.replies}  ${r.title.slice(0, 70)}${i === 0 ? '  <- most recent (default for resume)' : ''}`);
   });
   process.exit(0);
 }
@@ -38,7 +39,8 @@ if (cli.resumeMode) {
     console.error(cli.resumeRunId ? `skylla: run "${cli.resumeRunId}" not found in ${runsDir}` : `skylla: no runs to resume in ${runsDir}`);
     process.exit(1);
   }
-  manifest = JSON.parse(readFileSync(join(runsDir, runId, 'manifest.json'), 'utf8'));
+  try { manifest = readManifest(join(runsDir, runId), { resume: true }); }
+  catch (e) { console.error('skylla: cannot resume ' + runId + ': ' + e.message); process.exit(1); }
   if (!cli.budgetFromArgs) budget = parseBudget(manifest.budget) ?? budget;
 } else {
   runId = newRunId();

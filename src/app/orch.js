@@ -118,12 +118,12 @@ function runDirective(d) {
     const w = state.workers.find(x => x.name === d.name);
     if (w) killWorker(w);
   } else if (d.kind === 'PLAN') {
-    state.pendingPlan = { summary: d.summary, workers: d.workers ?? [], estimate_eq: d.estimate_eq };
+    state.pendingPlan = { summary: d.summary, workers: Array.isArray(d.workers) ? d.workers : [], estimate_eq: d.estimate_eq };
+    state.planApproved = !!ctx.cli.autoApprove;
+    saveManifest();
     if (ctx.cli.autoApprove) {
-      state.planApproved = true;
       sysToOrch('Plan auto-approved (--auto-approve). Proceed.');
     } else {
-      state.planApproved = false; // a new/changed plan always re-gates
       sysToOrch('Plan received. The user must approve it - do NOT spawn until you get confirmation.');
     }
     rerender();
@@ -145,6 +145,7 @@ export function buildOrchestrator(model) {
   const orchRunDir = state.runDir; // capture at build time so an old orchestrator doesn't write into a new run's log
   const o = new Worker({
     name: 'orch',
+    provider: state.provider,
     model,
     cwd: state.cwd,
     color: 'white',
@@ -156,6 +157,8 @@ export function buildOrchestrator(model) {
     // sessions - built-in subagents would hide inside the orchestrator's session
     disallowedTools: ['Agent', 'Task'],
   });
+  o.on('opening', saveManifest);
+  o.on('ready', (_, { resume }) => { if (!resume) saveManifest(); });
   o.on('update', rerender);
   o.on('ratelimit', info => applyRateLimit(info, o.model));
   recordShell(o);

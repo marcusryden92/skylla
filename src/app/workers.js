@@ -1,5 +1,6 @@
 // Worker lifecycle: spawn, event wiring, handoff-recycle, retire.
 import { join } from 'node:path';
+import { sessionRecord } from '../manifest.js';
 import { Worker, COLORS } from '../worker.js';
 import { WORKER_PROMPT, MODEL_ALIASES } from '../orchestrator.js';
 import { governedModel } from '../util/models.js';
@@ -9,6 +10,7 @@ import { applyRateLimit } from './monitors.js';
 
 // a worker session with this run's defaults (guards, permission mode, transport)
 export const newWorker = opts => new Worker({
+  provider: state.provider,
   systemPrompt: WORKER_PROMPT,
   settingsFile: ctx.guardsFile,
   permissionMode: state.permMode,
@@ -52,7 +54,6 @@ export function spawnWorker({ name, model, prompt, worktree }) {
   wireWorker(w);
   state.workers.push(w);
   w.start(prompt);
-  saveManifest();
 }
 
 export function recordShell(w) {
@@ -67,6 +68,8 @@ export function recordShell(w) {
 }
 
 export function wireWorker(w) {
+  w.on('opening', saveManifest);
+  w.on('ready', (_, { resume }) => { if (!resume) saveManifest(); });
   w.on('ratelimit', info => applyRateLimit(info, w.model));
   w.on('update', rerender);
   recordShell(w);
@@ -126,10 +129,7 @@ export function killWorker(w) {
 }
 
 function retireWorker(w) {
-  state.retired.push({
-    name: w.name, model: w.model, color: w.color, status: 'killed',
-    cost: w.cost, sessions: w.sessionIds, generation: w.generation, retired: true,
-  });
+  state.retired.push({ ...sessionRecord(w), status: 'killed', retired: true });
   state.workers = state.workers.filter(x => x !== w);
   saveManifest();
   rerender();

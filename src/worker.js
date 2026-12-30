@@ -40,6 +40,7 @@ export class Worker extends EventEmitter {
     this.session = null;
     this.ready = false;
     this.pendingSends = [];
+    this.opening = false;
   }
 
   get active() { return !!this.session; }
@@ -80,6 +81,8 @@ export class Worker extends EventEmitter {
     this.generationCost = 0;
     this.effectiveMode = null;
     this.ready = false;
+    this.opening = !resume;
+    if (!resume) this.emit('opening');
     if (prompt != null) this.pendingSends.unshift(prompt);
 
     // Ignore callbacks from a retired session, including late startup and control replies.
@@ -121,9 +124,10 @@ export class Worker extends EventEmitter {
       }
       const title = meta ? 'reattached' : resume ? 'resumed' : 'gen ' + this.generation;
       this.pushLine(`--- ${title} · session ${nativeId.slice(0, 8)} ---`);
+      this.opening = false;
       this.ready = true;
       this.status = 'idle';
-      this.emit('ready', nativeId);
+      this.emit('ready', nativeId, { resume });
       for (const text of this.pendingSends.splice(0)) this.send(text);
       sync();
     });

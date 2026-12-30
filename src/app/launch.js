@@ -1,5 +1,6 @@
 // Starting and resuming runs: from the command line, the start screen, or "open folder".
-import { readFileSync } from 'node:fs';
+import { readManifest, normalizeManifest } from '../manifest.js';
+import { getProvider } from '../providers/index.js';
 import { join } from 'node:path';
 import { MODEL_ALIASES } from '../orchestrator.js';
 import { normDir } from '../trust.js';
@@ -22,10 +23,11 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
   if (action === 'resume') {
     const runsDir = join(nextCwd, '.skylla', 'runs');
     const runs = listRuns(runsDir).map(r => r.id);
-    resumeId = pickRun && runs.includes(pickRun) ? pickRun : runs[0]; // default: most recently active
+    if (pickRun && !runs.includes(pickRun)) return { ok: false, text: 'run not found in this folder' };
+    resumeId = pickRun || runs[0]; // default: most recently active
     if (!resumeId) return { ok: false, text: 'no runs to resume in this folder' };
-    try { manifest = JSON.parse(readFileSync(join(runsDir, resumeId, 'manifest.json'), 'utf8')); }
-    catch { return { ok: false, text: `run ${resumeId} has an unreadable manifest` }; }
+    try { manifest = readManifest(join(runsDir, resumeId), { resume: true }); }
+    catch (e) { return { ok: false, text: `Cannot resume ${resumeId}: ${e.message}` }; }
   }
 
   for (const w of [state.orchestrator, ...state.workers]) { w?.removeAllListeners(); w?.kill(); }
@@ -38,6 +40,7 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
   state.shellLog = [];
   state.title = null;
   state.cwd = nextCwd;
+  state.provider = manifest?.provider ?? 'claude';
   ctx.writeInstanceReg();
   loadLayout();
   if (mode) state.permMode = mode; // explicit start-screen pick; set before sessions launch
@@ -69,12 +72,16 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
 
 // a session host that outlived the previous skylla: its meta file, if the host pid is alive
 function liveHost(name) {
-  if (ctx.cli.directMode) return null;
+  if (ctx.cli.directMode || !getProvider(state.provider).capabilities.attach) return null;
   const meta = readJson(join(state.runDir, 'hosts', `${name}.meta.json`));
-  return meta && pidAlive(meta.pid) ? meta : null;
+  return meta && (meta.provider ?? 'claude') === state.provider && pidAlive(meta.pid) ? meta : null;
 }
 
 export function resumeRun(m, { keepMode = false } = {}) {
+  m = normalizeManifest(m);
+  state.provider = m.provider;
+  state.pendingPlan = m.pendingPlan;
+  state.planApproved = m.planApproved;
   state.title = m.title ?? null;
   if (!ctx.cli.permModeFromArgs && !keepMode && m.permMode) state.permMode = m.permMode;
   // restore the auto-ladder rung from the model the orchestrator had reached
@@ -93,6 +100,12 @@ export function resumeRun(m, { keepMode = false } = {}) {
     w.sessionIds = mw.sessions ?? [];
     wireWorker(w);
     state.workers.push(w);
+    if (mw.opening || !w.sessionIds.length) {
+      w.opening = true;
+      w.status = 'error';
+      w.pushLine('[skylla] worker startup was interrupted. Retire it or start fresh with /clear.');
+      continue;
+    }
     const live = liveHost(w.name);
     try { if (live) w.attach(live); else w.resume(); }
     catch (e) { w.status = 'error'; w.pushLine(`[skylla] resume failed: ${e.message}`); }
@@ -101,8 +114,7 @@ export function resumeRun(m, { keepMode = false } = {}) {
   o.cost = m.orchestrator?.cost ?? 0;
   o.sessionIds = m.orchestrator?.sessions ?? [];
   o.effort = m.orchestrator?.effort;
-  o.generation = o.sessionIds.length;
-  state.planApproved = true; // a resumed run was already mid-flight; don't re-gate existing work
+  o.generation = m.orchestrator.generation ?? o.sessionIds.length;
   ctx.weeklyCounted = totalCost(); // rehydrated spend is already in the weekly tally
   const liveOrch = o.sessionIds.length && liveHost(o.name);
   if (liveOrch) {

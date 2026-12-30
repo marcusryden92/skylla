@@ -17,6 +17,7 @@ export function serializeWorker(w) {
   if (!w) return null;
   return {
     name: w.name,
+    provider: w.provider ?? 'claude',
     model: w.model,
     color: w.color,
     status: w.status,
@@ -38,6 +39,7 @@ export function serializeWorker(w) {
 
 export function snapshot(state) {
   return {
+    provider: state.provider ?? 'claude',
     orchestrator: serializeWorker(state.orchestrator),
     workers: state.workers.map(serializeWorker),
     budget: Number.isFinite(state.budget) ? state.budget : null, // null = unlimited

@@ -9,6 +9,7 @@ export function buildReport({ runId, state, total, summary }) {
   return [
     `# skylla run report`, ``,
     `- run: ${runId}`,
+    `- provider: ${state.provider ?? 'claude'}`,
     `- duration: ${mins} min`,
     `- total: ${total.toFixed(2)}eq (budget ${fmtBudget(state.budget)})`,
     `- orchestrator: ${state.orchestrator?.model ?? '?'} · $${(state.orchestrator?.cost ?? 0).toFixed(2)} · ${state.orchestrator?.generation ?? 1} gen(s)`,

@@ -65,3 +65,26 @@ export function readHistory(cwd, sessionId) {
   }
   return { lines: out, contextTokens: ctx };
 }
+
+// messages skylla itself sends; never a useful title
+const AUTOMATED = /^(No initial task given|\[system\]|\[w\d+ report\]|You are (resuming|taking over))/;
+
+// The first thing the user actually asked, from the orchestrator's saved
+// transcript (runs from before titles were recorded in the manifest).
+export function firstUserMessage(cwd, sessionId) {
+  if (!cwd || !sessionId) return '';
+  const file = transcriptFile(cwd, sessionId);
+  if (!existsSync(file)) return '';
+  // only the head is needed; transcripts can be many MB
+  const buf = Buffer.alloc(256 * 1024);
+  let n = 0;
+  try { const fd = openSync(file, 'r'); n = readSync(fd, buf, 0, buf.length, 0); closeSync(fd); } catch { return ''; }
+  for (const line of buf.toString('utf8', 0, n).split('\n')) {
+    if (!line.includes('"type":"user"')) continue;
+    let e; try { e = JSON.parse(line); } catch { continue; } // last line may be cut off
+    const c = e.message?.content;
+    const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join(' ') : '';
+    if (text && !AUTOMATED.test(text.trim())) return text;
+  }
+  return '';
+}

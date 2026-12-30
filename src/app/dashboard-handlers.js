@@ -7,7 +7,6 @@ import { listRuns } from '../runs.js';
 import { listInstances } from '../util/instances.js';
 import { scanProcesses, buildProcReport, killTree } from '../util/procs.js';
 import { branchDiff, mergeBranch, discardBranch, gitGraph } from '../util/git.js';
-import { readTranscript } from '../util/transcript.js';
 import { state, ctx, layoutFile, saveManifest, sessionByName, sysToOrch } from './context.js';
 import { handleUserInput } from './commands.js';
 import { startFromLauncher } from './launch.js';
@@ -92,7 +91,7 @@ export const handlers = {
   onTranscript: name => {
     const w = sessionByName(name);
     if (!w) return { ok: false, text: 'unknown session' };
-    const text = readTranscript(w.cwd, w.sessionIds);
+    const text = w.adapter.readTranscript?.(w.cwd, w.sessionIds) ?? null;
     return text === null ? { ok: false, text: 'transcript file not found' } : { ok: true, text };
   },
   onLayout: tree => {
