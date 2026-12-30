@@ -139,7 +139,7 @@ export function handleUserInput(text) {
     if (rc[1] && modelAlias(target.model) !== rc[1].toLowerCase())
       return swapModel(target, rc[1].toLowerCase(), { fresh: true });
     if (target === state.orchestrator) escalateOrch('user requested recycle', currentOrchModel());
-    else if (target.proc) { target.pushLine('[skylla] manual recycle via handoff'); requestHandoff(target); }
+    else if (target.active) { target.pushLine('[skylla] manual recycle via handoff'); requestHandoff(target); }
     else { target.pushLine('[skylla] not running - nothing to recycle'); rerender(); }
     return;
   }
@@ -149,7 +149,7 @@ export function handleUserInput(text) {
       return rerender();
     }
     const fresh = () => { target.contextTokens = 0; target.start('Your context was cleared by the user. Await instructions.'); };
-    if (target.proc) { target.once('exit', fresh); target.kill(); } else fresh();
+    if (target.active) { target.once('exit', fresh); target.kill(); } else fresh();
     return;
   }
   if (/^\/kill\s*$/.test(text)) {
@@ -166,7 +166,7 @@ export function handleUserInput(text) {
   // of the real mechanism (models, haiku especially, otherwise reach for their
   // built-in subagent, which stays inside the session and never shows on the dashboard).
   if (target === state.orchestrator && !state.title) state.title = text.split('\n')[0].slice(0, 140);
-  if (target?.proc && looksLikeHandoff(text)) {
+  if (target?.active && looksLikeHandoff(text)) {
     const how = target === state.orchestrator
       ? 'emit @@HANDOFF {"reason":"...","model":"<model, if they named one>"}'
       : 'reply with a line containing exactly ===HANDOFF_REQUEST===';

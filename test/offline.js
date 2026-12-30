@@ -29,7 +29,7 @@ export function received(w) {
 }
 
 export async function stop(w) {
-  if (!w?.proc) return;
+  if (!w?.active) return;
   w.kill();
-  await until(() => !w.proc, w.name + ' exit');
+  await until(() => !w.active, w.name + ' exit');
 }

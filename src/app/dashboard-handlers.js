@@ -32,9 +32,9 @@ export const handlers = {
       scanOk: !!procs,
       instances: listInstances(),
       self: { pid: process.pid, runId: ctx.runId, cwd: state.cwd },
-      attachedHostPids: new Set(sessions.map(w => w.link?.hostPid).filter(Boolean)),
-      attachedNames: new Set(sessions.filter(w => w.proc).map(w => w.name)),
-      directPids: new Set(sessions.map(w => (w.direct && w.proc?.pid) || null).filter(Boolean)),
+      attachedHostPids: new Set(sessions.map(w => w.hostPid).filter(Boolean)),
+      attachedNames: new Set(sessions.filter(w => w.active).map(w => w.name)),
+      directPids: new Set(sessions.map(w => (w.direct && w.pid) || null).filter(Boolean)),
     });
     killablePids = killable;
     cb(report);

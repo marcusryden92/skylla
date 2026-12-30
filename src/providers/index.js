@@ -1,0 +1,33 @@
+import { resolveClaudeCommand } from '../claude-bin.js';
+import { contextLimitFor } from '../pricing.js';
+import { readHistory, readTranscript } from '../util/transcript.js';
+import { ClaudeSession } from './claude/session.js';
+import { MODEL_ALIASES, ORCHESTRATOR_PROMPT, WORKER_PROMPT } from './claude/policy.js';
+
+const providers = new Map();
+
+// Registration is local to the application. Never resolve module paths from user input.
+export function registerProvider(provider) {
+  if (!provider?.id || typeof provider.createSession !== 'function' || providers.has(provider.id))
+    throw new Error('Invalid or duplicate provider: ' + provider?.id);
+  providers.set(provider.id, provider);
+}
+
+export function getProvider(id = 'claude') {
+  const provider = providers.get(id);
+  if (!provider) throw new Error('Unknown provider: ' + id);
+  return provider;
+}
+
+registerProvider({
+  id: 'claude',
+  label: 'Claude Code',
+  available: () => !!resolveClaudeCommand(),
+  models: MODEL_ALIASES,
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  modes: ['acceptEdits', 'manual', 'auto', 'bypassPermissions'],
+  prompts: { orchestrator: ORCHESTRATOR_PROMPT, worker: WORKER_PROMPT },
+  capabilities: { attach: true, resume: true, effort: 'restart', model: true, mode: true },
+  createSession: options => new ClaudeSession(options),
+  readHistory, readTranscript, contextLimitFor,
+});

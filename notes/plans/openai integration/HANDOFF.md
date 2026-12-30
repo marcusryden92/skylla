@@ -4,9 +4,9 @@
 
 ## Current
 
-- **Completed** — 1.0 · Capture Claude behavior.
-- **Next** — [1.1 · Extract the provider interface](1.1-provider-boundary.md). Start with the transport and session boundary in `src/worker.js`.
-- **Watch for** — Legacy resume assumes approval. Reflected handoff markers can trigger duplicate recycling. Guard these paths in 1.2 and 3.0. Live Claude remains untested.
+- **Completed** — 1.1 · Extract the provider interface.
+- **Next** — [1.2 · Persist provider identity](1.2-run-identity.md). Add a versioned manifest reader and writer shared by both launch paths.
+- **Watch for** — The orchestrator still uses Claude prompt exports. Model selection, usage polling and dashboard trust are still Claude-specific. Keep selection private until verified.
 
 ## History
 
@@ -28,6 +28,15 @@
 - **Verification** — `npm.cmd test` passed. Repeated the legacy test four additional times after removing marker echoes from the fake.
 - **Risks or blockers** — Legacy resume assumes approval. Reflected handoff markers can trigger duplicate recycling. Guard these paths in 1.2 and 3.0. Live Claude remains untested.
 - **Next** — [1.1 · Extract the provider interface](1.1-provider-boundary.md). Start with the transport and session boundary in `src/worker.js`.
+
+### 1.1 · Extract the provider interface · 2026-12-30
+
+- **Base and commit** — `cb0ac25` → `Move Claude behind the Skylla session interface`
+- **Changes** — Added the provider registry, Claude session and policy, and reusable child/host transport. Worker owns session readiness, lineage, queued sends and normalized events. App callers use active, pid and hostPid.
+- **Decisions** — A session opens with optional native ID and host metadata, then emits ready, line, text, usage, result and exit. Late callbacks are scoped to the originating session. Claude controls and history live behind its adapter.
+- **Verification** — `npm.cmd test` passed both smoke tests and eight offline tests including the common contract in `test/providers.test.js`.
+- **Risks or blockers** — The orchestrator still uses Claude prompt exports. Model selection, usage polling and dashboard trust are still Claude-specific. Keep selection private until verified.
+- **Next** — [1.2 · Persist provider identity](1.2-run-identity.md). Add a versioned manifest reader and writer shared by both launch paths.
 
 ## Entry template
 

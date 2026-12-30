@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { ClaudeSession } from '../src/providers/claude/session.js';
 import { Worker } from '../src/worker.js';
 import { parseDirectives } from '../src/orchestrator.js';
 import { transcriptFile } from '../src/util/transcript.js';
@@ -13,11 +14,15 @@ import { resumeRun } from '../src/app/launch.js';
 import { handleUserInput } from '../src/app/commands.js';
 
 test('stream framing preserves UTF-8, directive boundaries, shell events and usage', () => {
-  const w = new Worker({ name: 'stream', cwd: project() });
-  const events = [];
-  w.on('text', text => events.push(...parseDirectives(text)));
-  w.on('shell', shell => events.push(shell));
-  w.on('result', () => events.push(w.cost));
+  const decoder = new ClaudeSession({ cwd: project() });
+  const events = [], lines = [];
+  let tokens, total = 0;
+  decoder.on('line', line => lines.push(line));
+  decoder.on('text', text => events.push(...parseDirectives(text)));
+  decoder.on('shell', event => events.push(event));
+  decoder.on('context', value => { tokens = value; });
+  decoder.on('usage', ({ costDelta }) => { total += costDelta; });
+  decoder.on('result', () => events.push(total));
   const bytes = Buffer.from([
     { type: 'assistant', message: {
       usage: { input_tokens: 3, cache_read_input_tokens: 5, cache_creation_input_tokens: 8 },
@@ -31,16 +36,16 @@ test('stream framing preserves UTF-8, directive boundaries, shell events and usa
     { type: 'result', total_cost_usd: 0.35 },
   ].map(x => JSON.stringify(x) + '\n').join(''));
   const split = bytes.indexOf('🌲') + 1;
-  w.onData(bytes.subarray(0, split));
-  w.onData(bytes.subarray(split, split + 8));
+  decoder.onData(bytes.subarray(0, split));
+  decoder.onData(bytes.subarray(split, split + 8));
   assert.deepEqual(events, []);
-  w.onData(bytes.subarray(split + 8));
+  decoder.onData(bytes.subarray(split + 8));
   assert.deepEqual(events, [
     { kind: 'PLAN', summary: 'check' }, { kind: 'PARSE_ERROR', raw: '@@SPAWN {broken}' },
     { cmd: 'echo hi', out: 'hi' }, 0.2, 0.35,
   ]);
-  assert.equal(w.contextTokens, 16);
-  assert.deepEqual(w.lines, ['Snö 🌲', '@@PLAN {"summary":"check"}', '@@SPAWN {broken}', '[Bash] echo hi', '⇠ hi']);
+  assert.equal(tokens, 16);
+  assert.deepEqual(lines, ['Snö 🌲', '@@PLAN {"summary":"check"}', '@@SPAWN {broken}', '[Bash] echo hi', '⇠ hi']);
 });
 
 for (const direct of [true, false]) {
@@ -81,9 +86,7 @@ for (const direct of [true, false]) {
       const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
       const old = w;
       // Simulate the dashboard exiting without killing the detached host.
-      const socket = old.link.sock;
-      old.link = null;
-      socket.destroy();
+      old.session.transport.detach();
       w = new Worker(opts);
       w.sessionIds = [...old.sessionIds];
       w.cost = old.cost;
