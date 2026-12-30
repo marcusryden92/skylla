@@ -29,6 +29,7 @@ export function listRuns(runsDir) {
     const title = m.title || firstLine(history || '');
     out.push({
       id, provider: m.provider ?? null,
+      continuedFrom: m.continuedFrom,
       title: title || firstLine(replies[0] ?? '') || '(no messages)',
       titleFromTask: !!title,
       last: replies.length > 1 ? firstLine(replies.at(-1)) : '', // where it left off

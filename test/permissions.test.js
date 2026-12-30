@@ -8,7 +8,7 @@ import { state, ctx } from '../src/app/context.js';
 import { handleUserInput as input } from '../src/app/commands.js';
 import { registerProvider } from '../src/providers/index.js';
 import { openai, CodexSession } from '../src/providers/openai/session.js';
-import { policyFor } from '../src/providers/openai/policy.js';
+import { checkConfig, policyFor } from '../src/providers/openai/policy.js';
 import { serializeWorker } from '../src/util/snapshot.js';
 
 registerProvider({
@@ -125,13 +125,15 @@ test('workspace edits are confined to the assigned tree and reject changed targe
   assert.equal(manual.session.wire.at(-1).result.success, false);
 });
 
-test('native execution and broad grants are refused under both supported policies', () => {
+test('native execution and broad grants are refused under all supported policies', () => {
   for (const mode of openai.modes) {
     const [a] = setup(mode);
     const policy = policyFor(mode);
     assert.ok(policy.isolatedDynamicTools);
     assert.deepEqual(policy.environments, []);
-    assert.deepEqual(policy.dynamicTools.map(t => t.name), ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask', 'skylla_handoff']);
+    const expected = ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask', 'skylla_handoff'];
+    if (mode === 'bypassPermissions') expected.push('skylla_run');
+    assert.deepEqual(policy.dynamicTools.map(t => t.name), expected);
     for (const method of ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval']) {
       request(a, 1, { command: 'harmless-stand-in', grantRoot: a.cwd }, method);
       assert.equal(a.session.wire.at(-1).result.decision, 'decline');
@@ -149,6 +151,44 @@ test('native execution and broad grants are refused under both supported policie
     assert.equal(state.permMode, mode);
     assert.equal(a.effectiveMode, mode);
   }
-  assert.throws(() => policyFor('bypassPermissions'), /Unsupported/);
   assert.throws(() => policyFor('auto'), /Unsupported/);
+});
+
+test('managed restrictions stop Bypass before opening a thread', async () => {
+  for (const requirements of [{ allowedSandboxModes: ['workspace-write'] }, { network: { enabled: false } },
+    { allowedApprovalPolicies: ['on-request'] }]) {
+    const client = { request: async () => ({ requirements }) };
+    await assert.rejects(checkConfig(client, '.', 'bypassPermissions'), /do not authorize Codex Bypass/);
+  }
+});
+
+test('only Bypass executes commands and interruption drops late results', async () => {
+  const tool = { tool: 'skylla_run', arguments: { command: ['python', '-V'] } };
+  for (const mode of ['manual', 'acceptEdits']) {
+    const [w] = setup(mode);
+    request(w, 1, tool);
+    assert.equal(w.session.wire[0].result.success, false);
+  }
+  const [w] = setup('bypassPermissions');
+  request(w, 1, edit('auto.txt'));
+  assert.equal(readFileSync(join(w.cwd, 'auto.txt'), 'utf8'), 'created');
+  const calls = [];
+  let finish;
+  w.session.client.request = async (method, params) => {
+    calls.push({ method, params });
+    if (method === 'command/exec') return new Promise(resolve => { finish = resolve; });
+  };
+  request(w, 2, { ...tool, turnId: 'wrong' });
+  request(w, 3, { ...tool, arguments: { command: 'python -V' } });
+  assert.equal(calls.length, 0);
+  request(w, 4, tool);
+  request(w, 4, tool);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].params.cwd, w.cwd);
+  input('@one /stop');
+  assert.equal(calls[1].method, 'command/exec/terminate');
+  assert.equal(calls[1].params.processId, calls[0].params.processId);
+  finish({ exitCode: 0, stdout: 'late result', stderr: '' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(w.session.wire.filter(r => r.id === 4).map(r => r.result.success), [false]);
 });

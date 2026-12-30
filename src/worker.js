@@ -279,6 +279,7 @@ export class Worker extends EventEmitter {
 
   clear() {
     this.pendingSends = [];
+    this.lastReply = null;
     this.handoffFile = this.swapTo = this.lastReport = null;
     this.recyclePending = false;
     this.snoozeUntilPct = 0;

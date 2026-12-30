@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { meterUsage } from '../src/providers/openai/usage.js';
+import { meterUsage, quotaWindows } from '../src/providers/openai/usage.js';
+import { quotaSummary } from '../src/web/quota.js';
 import { readManifest } from '../src/manifest.js';
 import { parseArgs } from '../src/util/args.js';
 import { buildReport } from '../src/util/report.js';
@@ -30,6 +31,17 @@ function session(name, model) {
   else state.workers.push(w);
   return w;
 }
+
+test('quota labels distinguish window duration from refresh age', () => {
+  const windows = quotaWindows({ rateLimits: {
+    primary: { windowDurationMins: 300, usedPercent: 33 },
+    secondary: { windowDurationMins: 10080, usedPercent: 12 },
+  } });
+  assert.equal(quotaSummary(windows), '5h 33% used · weekly 12% used');
+  assert.equal(quotaSummary([{ minutes: 10008, percent: 5 }]), '6d 22h 48m 5% used');
+  assert.equal(quotaSummary([{ minutes: null, percent: 0 }]), 'quota 0% used');
+  assert.equal(quotaSummary([]), 'unavailable');
+});
 
 test('cumulative usage prices inclusive subsets once and checks thresholds and resets', () => {
   const total = { inputTokens: 300_000, cachedInputTokens: 150_000, cacheWriteInputTokens: 100_000,

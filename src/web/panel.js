@@ -23,7 +23,8 @@ function cmdHtml(kind, args) {
     try { j = JSON.parse(args); } catch { /* not JSON: summarize the raw text */ }
     const who = j ? [j.name, j.model].filter(Boolean).join(' · ') : '';
     const what = j ? (j.prompt ?? j.summary ?? j.reason ?? '') : args;
-    const extra = j?.workers?.length ? j.workers.length + ' worker' + (j.workers.length === 1 ? '' : 's') + ' · ' : '';
+    const extra = Array.isArray(j?.workers) && j.workers.length
+      ? j.workers.map(w => [w?.name, w?.model].filter(Boolean).join(' · ')).join(', ') + ' · ' : '';
     body = (who ? '<span class="cmdmeta">' + esc(who) + '</span> · ' : '') + '<span class="cmdargs">' + esc(extra + String(what).replace(/\s+/g, ' ')) + '</span>';
   }
   return '<div class="line cmd long' + (open ? '' : ' collapsed') + '">'

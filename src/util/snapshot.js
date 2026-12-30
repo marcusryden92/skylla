@@ -61,7 +61,7 @@ export function snapshot(state) {
       modes: adapter.modes ?? [],
       mode: !!adapter.capabilities?.mode,
       restart: !!adapter.capabilities?.attach,
-      shell: provider === 'claude',
+      shell: provider === 'claude' || (!state.launcher && state.permMode === 'bypassPermissions'),
       upload: provider === 'claude' && !state.launcher,
       coldResume: !!adapter.capabilities?.coldResume,
     },

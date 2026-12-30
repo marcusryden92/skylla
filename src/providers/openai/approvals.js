@@ -24,6 +24,7 @@ export class CodexApprovals {
   constructor(session) {
     this.session = session;
     this.queue = [];
+    this.running = new Map();
   }
 
   update(line) {
@@ -33,7 +34,7 @@ export class CodexApprovals {
 
   request({ id, method, params: p }) {
     const s = this.session;
-    if (this.queue.some(r => r.rpcId === id)) return;
+    if (this.queue.some(r => r.rpcId === id) || this.running.has(id)) return;
     const reject = () => {
       s.client.write({ id, ...denied(method) });
       this.update('Codex request refused by session policy');
@@ -58,6 +59,16 @@ export class CodexApprovals {
         s.client.write({ id, ...answer('Handoff saved') });
         return;
       } catch { return reject(); }
+    } else if (method === dynamic && p.tool === 'skylla_run') {
+      const command = p.arguments?.command;
+      if (s.effectiveMode !== 'bypassPermissions' || s.turn.handoff ||
+          !Array.isArray(command) || !command.length || command.length > 512 ||
+          command.some(a => typeof a !== 'string' || a.includes('\0')) ||
+          !command[0].trim() || JSON.stringify(command).length > 32000) return reject();
+      s.turn.commandIds ??= new Set();
+      if (s.turn.commandIds.has(itemId)) return reject();
+      s.turn.commandIds.add(itemId);
+      return this.run(req, command).catch(err => s.fail(err));
     } else if (method === dynamic && p.tool === 'skylla_edit') {
       try { req.apply = prepareEdit(s.options.cwd, p.arguments); } catch { return reject(); }
       req.tool = 'Edit';
@@ -65,7 +76,7 @@ export class CodexApprovals {
       const preview = value => JSON.stringify(value.slice(0, 160)) + (value.length > 160 ? '…' : '');
       req.detail = before ? `${path} · replace ${preview(before)} with ${preview(after)}` : `create ${path} · ${preview(after)}`;
       req.input = { file_path: path };
-      if (s.effectiveMode === 'acceptEdits') {
+      if (s.effectiveMode === 'acceptEdits' || s.effectiveMode === 'bypassPermissions') {
         try { req.apply(); } catch { return reject(); }
         s.client.write({ id, ...answer('Edit applied') });
         return this.update('Edited ' + path);
@@ -84,12 +95,54 @@ export class CodexApprovals {
     this.update(req.tool === 'Edit' ? `Edit ${req.detail} · /allow or /deny` : `${req.detail} · /answer <text> or /deny`);
   }
 
+  async run(req, command) {
+    const s = this.session;
+    const { id: processId, rpcId } = req;
+    this.running.set(rpcId, req);
+    const cmd = command.map(a => /\s/.test(a) ? JSON.stringify(a) : a).join(' ');
+    this.update('[Shell] ' + cmd.slice(0, 300));
+    const timeoutMs = 300_000;
+    let output, success = false;
+    try {
+      const result = await s.client.request('command/exec', {
+        processId, command, cwd: s.options.cwd, timeoutMs, outputBytesCap: 32768,
+        sandboxPolicy: { type: 'dangerFullAccess' },
+      }, timeoutMs + 10000);
+      if (!Number.isInteger(result?.exitCode) || typeof result.stdout !== 'string' || typeof result.stderr !== 'string')
+        throw new Error('Invalid command result');
+      success = result.exitCode === 0;
+      output = `Exit ${result.exitCode}\n${result.stdout.slice(0, 32768)}` +
+        (result.stderr ? '\nstderr:\n' + result.stderr.slice(0, 32768) : '');
+    } catch {
+      if (this.running.get(rpcId) !== req) return;
+      this.terminate(req);
+      output = 'Codex command failed or timed out. Check the executable, working directory and CLI policy before retrying.';
+    }
+    if (this.running.get(rpcId) !== req) return;
+    this.running.delete(rpcId);
+    if (s.stopping || s.turn?.id !== req.turnId || s.turn.cancel) return;
+    s.client.write({ id: rpcId, ...answer(output, success) });
+    s.emit('shell', { cmd, out: output });
+    this.update(output.split('\n')[0]);
+  }
+
+  terminate(req) {
+    this.session.client.request('command/exec/terminate', { processId: req.id }).catch(() => {});
+  }
+
   resolve(id) {
+    const req = this.running.get(id);
+    if (req) { this.running.delete(id); this.terminate(req); }
     const i = this.queue.findIndex(r => r.rpcId === id);
     if (i !== -1) { this.queue.splice(i, 1); this.update(); }
   }
 
   clear(reply = false) {
+    for (const req of this.running.values()) {
+      this.terminate(req);
+      if (reply) this.session.client.write({ id: req.rpcId, ...denied(req.method) });
+    }
+    this.running.clear();
     const pending = this.queue.splice(0);
     if (reply) for (const r of pending) this.session.client.write({ id: r.rpcId, ...denied(r.method) });
     if (pending.length) this.update();

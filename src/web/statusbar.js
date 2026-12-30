@@ -3,17 +3,26 @@ import { ago } from './util.js';
 import { api } from './api.js';
 import { lastState } from './render.js';
 import { parseLauncherBudget } from './launcher.js';
+import { quotaPeriod, quotaSummary } from './quota.js';
 
 // plan meter: always visible; says how fresh each number is
 export function renderPlanUsage(pu, provider) {
   const wrap = document.getElementById('s-plan-wrap');
   const el = document.getElementById('s-plan');
+  document.getElementById('s-plan-label').textContent = provider === 'openai' ? 'ChatGPT' : 'plan';
   wrap.hidden = false;
+  el.style.opacity = '';
   if (provider === 'openai') {
-    el.textContent = (pu?.windows ?? []).map(w => `${w.minutes == null ? 'quota' : w.minutes + 'm'} ${w.percent}%`).join(' · ') || 'unavailable';
-    wrap.title = 'ChatGPT quota usage';
+    const windows = pu?.windows ?? [];
+    const stale = pu?.liveAt && Date.now() - pu.liveAt > 10 * 60000;
+    el.textContent = quotaSummary(windows) + (stale && windows.length ? ' (stale)' : '');
+    wrap.title = [
+      'ChatGPT quota usage',
+      pu?.liveAt && `Updated ${ago(pu.liveAt)} (${new Date(pu.liveAt).toLocaleString()})`,
+      ...windows.filter(w => w.resetsAt).map(w =>
+        `${quotaPeriod(w.minutes)} resets ${new Date(w.resetsAt).toLocaleString()}`),
+    ].filter(Boolean).join('\n');
     el.style.color = '';
-    el.style.opacity = '';
     return;
   }
   if (!pu || (pu.session == null && pu.weekly == null && !(pu.scoped ?? []).length)) {
@@ -22,16 +31,15 @@ export function renderPlanUsage(pu, provider) {
     wrap.title = 'No usage data yet: it arrives with the first API call of any session.';
     return;
   }
-  // each source gets its own age in whole minutes since it was fetched: "(3m)"
-  const mins = t => t ? ' (' + Math.floor((Date.now() - t) / 60000) + 'm)' : '';
+  const age = t => t ? ' (' + ago(t) + ')' : '';
   const mainAt = pu.liveAt ?? pu.endpointAt ?? null;
   const stale = !mainAt || Date.now() - mainAt > 10 * 60000;
   const main = [];
   if (pu.session != null) main.push('session ' + pu.session + '%');
   if (pu.weekly != null) main.push('week ' + pu.weekly + '%');
-  const parts = main.length ? [main.join(' · ') + mins(mainAt)] : [];
+  const parts = main.length ? [main.join(' · ') + age(mainAt)] : [];
   // each per-model meter carries its own age: live ones refresh with that model's requests
-  for (const sc of pu.scoped ?? []) parts.push(sc.name + ' ' + sc.percent + '%' + mins(sc.at ?? pu.scopedAt));
+  for (const sc of pu.scoped ?? []) parts.push(sc.name + ' ' + sc.percent + '%' + age(sc.at ?? pu.scopedAt));
   el.textContent = parts.join(' · ');
   const worst = Math.max(pu.session ?? 0, pu.weekly ?? 0, ...(pu.scoped ?? []).map(x => x.percent));
   el.style.color = pu.status === 'rejected' || worst >= 90 ? '#f87171' : pu.status === 'allowed_warning' || worst >= 70 ? '#facc15' : '';

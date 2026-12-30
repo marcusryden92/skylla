@@ -3,7 +3,7 @@ import { normDir } from '../trust.js';
 import { parseBudget } from './budget.js';
 
 // permission mode for every session: ask (edits auto, shell asks) | auto | bypass | manual
-export const PERM_MODES = { ask: 'acceptEdits', acceptedits: 'acceptEdits', auto: 'auto', bypass: 'bypassPermissions', bypasspermissions: 'bypassPermissions', yolo: 'bypassPermissions', manual: 'manual', default: 'acceptEdits' };
+export const PERM_MODES = { ask: 'acceptEdits', acceptedits: 'acceptEdits', 'bypass-edits': 'acceptEdits', auto: 'auto', bypass: 'bypassPermissions', bypasspermissions: 'bypassPermissions', yolo: 'bypassPermissions', manual: 'manual', default: 'acceptEdits' };
 
 export function parseArgs(argv, startCwd) {
   const a = {

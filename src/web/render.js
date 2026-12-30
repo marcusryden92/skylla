@@ -10,7 +10,7 @@ import { remoteBtn, qrBtn } from './modals.js';
 import { renderPlan } from './planbar.js';
 import { notifyTransitions } from './notify.js';
 import { updateModelBtn } from './modelmenu.js';
-import { fillSelect, modeLabels } from './providers.js';
+import { fillSelect, modeLabel, codexModeHint } from './providers.js';
 
 export let lastState = null;
 
@@ -109,9 +109,9 @@ export function render(s) {
   remoteBtn.hidden = !!s.remoteUrl;
   const modeSel = document.getElementById('perm-mode');
   if (document.activeElement !== modeSel)
-    fillSelect(modeSel, s.controls.modes.map(id => [id, modeLabels[id] ?? id]), s.permMode);
+    fillSelect(modeSel, s.controls.modes.map(id => [id, modeLabel(s.provider, id)]), s.permMode);
   modeSel.disabled = s.launcher || !s.controls.mode;
-  modeSel.title = s.provider === 'openai' ? 'Choose the Codex permission mode when starting the run.' : 'Permission mode for all sessions.';
+  modeSel.title = s.provider === 'openai' ? 'Choose at launch. ' + codexModeHint : 'Permission mode for all sessions.';
   modeSel.classList.toggle('danger', s.permMode === 'bypassPermissions');
   const sel = document.getElementById('orch-model');
   if (document.activeElement !== sel)
@@ -122,7 +122,7 @@ export function render(s) {
   restart.title = s.controls.coldResume ? 'Close the Codex run and choose Resume to open a fresh thread.' : 'Restart the backend and reattach hosted sessions.';
   const shell = document.getElementById('shell-btn');
   shell.disabled = !s.controls.shell;
-  shell.title = s.controls.shell ? 'Toggle the shared shell console tile.' : 'Codex sessions have no shell access.';
+  shell.title = s.controls.shell ? 'Toggle the shared shell console tile.' : 'Select Bypass at launch to enable Codex commands.';
   const attach = document.getElementById('attach');
   attach.disabled = !s.controls.upload;
   attach.title = s.controls.upload ? 'Attach a file to the current session.' : 'Attachments are unavailable in this session.';

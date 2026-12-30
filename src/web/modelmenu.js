@@ -5,6 +5,8 @@ import { lastState } from './render.js';
 import { targets } from './input.js';
 import { CHAT_PLACEHOLDER, launcherModel, launcherModels, launcherEfforts, launcherProvider,
   setLauncherModel, launcherEffort, setLauncherEffort } from './launcher.js';
+import { localAccounts } from './accounts.js';
+import { openProviderSwitch } from './provider-switch.js';
 
 // --- model / effort switcher (button left of the paperclip) ---
 // Acts on the @target in the input (or the orchestrator); on the start screen it
@@ -78,7 +80,12 @@ function renderModelMenu() {
     + (launcher ? '' : provider === 'openai' ? '<div class="mm-hint">Model changes open a fresh thread through handoff.</div>'
       : '<label><input type="checkbox" id="mm-fresh"' + (freshSwitch ? ' checked' : '') + '> switch through a fresh session handoff</label>')
     + '<div class="mm-sec">Effort</div><div class="mm-row">' + (opts(efforts, curEffort, 'effort') || 'Unavailable') + '</div>'
-    + (launcher ? '' : '<div class="mm-hint">' + (provider === 'openai' ? 'Effort applies to the next turn.' : 'Effort reopens the same conversation.') + '</div>');
+    + (launcher ? '' : '<div class="mm-hint">' + (provider === 'openai' ? 'Effort applies to the next turn.' : 'Effort reopens the same conversation.') + '</div>')
+    + (localAccounts && t?.name === 'orch' ? '<button class="lbtn" id="mm-provider-switch">Switch provider…</button>' : '');
+  modelMenu.querySelector('#mm-provider-switch')?.addEventListener('click', () => {
+    closeModelMenu();
+    openProviderSwitch();
+  });
   modelMenu.querySelector('#mm-fresh')?.addEventListener('change', e => { freshSwitch = e.target.checked; });
   for (const b of modelMenu.querySelectorAll('.mm-opt')) b.addEventListener('click', () => pickModelOpt(b.dataset.kind, b.dataset.v));
 }

@@ -4,7 +4,8 @@ import { api, prefGet, prefSet } from './api.js';
 import { input } from './dom.js';
 import { lastState } from './render.js';
 import { updateModelBtn } from './modelmenu.js';
-import { fetchCatalog } from './providers.js';
+import { fetchCatalog, modeLabel, codexModeHint, confirmCodexBypass } from './providers.js';
+import { accountStatus, localAccounts, openAccounts } from './accounts.js';
 
 // Workspace trust: claude ignores a folder's .claude settings (permission rules)
 // until it is trusted, and headless workers never show the trust dialog.
@@ -69,6 +70,7 @@ async function refreshCatalog(defaults = {}) {
   launcherModel = defaults.model ?? prefGet(preference('Model')) ?? (launcherProvider === 'claude' ? 'sonnet' : 'auto');
   launcherEffort = defaults.effort ?? prefGet(preference('Effort'));
   launcherMode = defaults.mode ?? prefGet(preference('Mode')) ?? 'acceptEdits';
+  if (launcherProvider === 'openai' && launcherMode === 'bypassPermissions' && !defaults.mode) launcherMode = 'acceptEdits';
   const models = document.getElementById('l-models');
   const spacer = models.querySelector('.spacer');
   for (const b of models.querySelectorAll('[data-m]')) b.remove();
@@ -88,14 +90,16 @@ async function refreshCatalog(defaults = {}) {
     }
     if (!catalog.modes.includes(launcherMode)) launcherMode = 'acceptEdits';
     providerHint.textContent = stale + (catalog.available
-      ? launcherProvider === 'openai' ? 'Uses ChatGPT sign-in. Cold resume restores saved context. Shell commands are unavailable.' : ''
+      ? launcherProvider === 'openai' ? 'Uses ChatGPT sign-in. Cold resume restores saved context. ' + codexModeHint : ''
       : launcherProvider === 'openai' ? 'Install Codex CLI and run codex login.' : 'Install Claude Code and sign in.');
   } catch (e) {
     if (version !== catalogVersion) return;
     providerHint.textContent = e.message;
   }
-  for (const b of document.querySelectorAll('#l-modes [data-mode]'))
+  for (const b of document.querySelectorAll('#l-modes [data-mode]')) {
     b.hidden = !(launcherCatalog?.modes ?? []).includes(b.dataset.mode);
+    b.textContent = modeLabel(launcherProvider, b.dataset.mode);
+  }
   setLauncherMode(launcherMode);
   setLauncherModel(launcherModel, false);
 }
@@ -104,6 +108,12 @@ providerSelect.addEventListener('change', () => {
   launcherProvider = providerSelect.value;
   prefSet('skylla.launcherProvider', launcherProvider);
   refreshCatalog();
+});
+const launcherAccounts = document.getElementById('l-accounts');
+launcherAccounts.hidden = !localAccounts;
+launcherAccounts.addEventListener('click', () => openAccounts(launcherProvider));
+document.addEventListener('skylla-account-connected', event => {
+  if (launcherShown && event.detail === launcherProvider) refreshCatalog();
 });
 
 // "2026-11-25T21-23-24" (UTC) -> local "25 Nov 2026, 22:23"
@@ -125,6 +135,7 @@ export function runRowHtml(r, i, cls) {
     + '<span>active ' + esc(r.lastActive ? ago(r.lastActive) : runWhen(r.id)) + '</span>'
     + '<span>started ' + esc(runWhen(r.id)) + '</span>'
     + '<span>' + esc(r.provider === 'openai' ? 'Codex' : r.provider === 'claude' ? 'Claude' : 'Unknown provider') + ' · ' + model + '</span>'
+    + (r.continuedFrom ? '<span title="Continued from ' + esc(r.continuedFrom) + '">continuation</span>' : '')
     + '<span>' + (r.replies ?? 0) + ' repl' + (r.replies === 1 ? 'y' : 'ies') + '</span>'
     + (r.workers ? '<span>' + r.workers + ' worker' + (r.workers === 1 ? '' : 's') + '</span>' : '')
     + '<span>' + esc(r.spendLabel ?? (r.cost ?? 0).toFixed(2) + 'eq') + '</span>'
@@ -148,16 +159,37 @@ async function loadLauncherRuns() {
 export async function launch({ savedProvider, ...opts }) {
   try {
     const b = launcherBudget();
-    if (b === undefined) return alert('Budget must be a number of 0 or more, or "unlimited".');
+    if (b === undefined) {
+      alert('Budget must be a number of 0 or more, or "unlimited".');
+      return false;
+    }
     // new run: always send the cap; resume: only when the user changed it (else the run keeps its own)
     const budget = opts.action === 'resume' && !budgetTouched ? null : b;
     const resume = opts.action === 'resume';
-    if ((resume ? savedProvider : launcherProvider) === 'claude' && (!launcherCatalog || launcherCatalog.available))
+    const provider = resume ? savedProvider : launcherProvider;
+    const bypass = provider === 'openai' && launcherProvider === provider && launcherMode === 'bypassPermissions';
+    if (bypass && !confirmCodexBypass(launcherDir)) return false;
+    const settings = resume ? (bypass ? { mode: launcherMode } : {})
+      : { provider, model: launcherModel, effort: launcherEffort, mode: launcherMode };
+    if (!resume && localAccounts) {
+      const status = await accountStatus(provider).catch(() => 'unknown');
+      if (['signed-out', 'pending', 'failed'].includes(status)) {
+        openAccounts(provider);
+        return false;
+      }
+    }
+    if (provider === 'claude' && (!launcherCatalog || launcherCatalog.available))
       await ensureTrust(launcherDir);
-    const settings = resume ? {} : { provider: launcherProvider, model: launcherModel, effort: launcherEffort, mode: launcherMode };
     const r = await (await fetch(api('/start'), { method: 'POST', body: JSON.stringify({ dir: launcherDir, budget, ...settings, ...opts }) })).json();
-    if (!r.ok) alert(r.text ?? 'could not start');
-  } catch { alert('could not reach skylla'); }
+    if (!r.ok) {
+      if (localAccounts && /sign in/i.test(r.text ?? '')) openAccounts(provider);
+      else alert(r.text ?? 'could not start');
+    }
+    return r.ok;
+  } catch {
+    alert('could not reach skylla');
+    return false;
+  }
 }
 document.getElementById('l-start').addEventListener('click', () => launch({ action: 'new' }));
 if (window.skylla) {
@@ -200,6 +232,7 @@ budgetInput.addEventListener('input', () => {
 let launcherShown = false;
 export function renderLauncher(s) {
   launcherEl.hidden = !s.launcher;
+  document.getElementById('accounts-btn').hidden = s.launcher || !localAccounts;
   // titlebar controls that only make sense with a run going
   for (const id of ['active-provider', 'orch-model-label', 'orch-model', 'perm-mode-label', 'perm-mode', 'shell-btn', 'resume-btn'])
     document.getElementById(id).style.display = s.launcher ? 'none' : '';
@@ -247,8 +280,8 @@ function setLauncherMode(v) {
 for (const b of document.querySelectorAll('#l-modes [data-mode]'))
   b.addEventListener('click', () => {
     const v = b.dataset.mode;
-    if (v === 'bypassPermissions' && launcherMode !== v
+    if (launcherProvider === 'claude' && v === 'bypassPermissions' && launcherMode !== v
       && !confirm('Bypass mode: every session runs any tool without asking (skylla\'s git guards still apply). Continue?')) return;
     setLauncherMode(v);
-    prefSet(preference('Mode'), v);
+    if (launcherProvider !== 'openai' || v !== 'bypassPermissions') prefSet(preference('Mode'), v);
   });

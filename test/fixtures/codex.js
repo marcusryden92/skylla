@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
 import { appendFileSync } from 'node:fs';
 import { orchestrationReply } from './orchestration.js';
+import { fakeAuth } from './auth.js';
 
+if (await fakeAuth('openai', process.argv.slice(2))) process.exit();
 const scenario = process.env.SKYLLA_TEST_CODEX;
 const orchestration = scenario === 'orchestration';
 const disabled = ['shell_tool', 'multi_agent', 'multi_agent_v2', 'code_mode', 'apps', 'plugins', 'hooks'];
@@ -57,18 +59,25 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'thread/start') {
     assert.ok(['Model-A', 'gpt-6.3-astra', 'gpt-6-luna'].includes(params.model));
     assert.equal(params.cwd, process.cwd());
-    if (scenario !== 'recovery' && !orchestration) assert.equal(params.developerInstructions, 'test role');
+    if (scenario !== 'recovery' && !orchestration) assert.ok(params.developerInstructions.startsWith('test role\n'));
     assert.equal(params.sandbox, 'read-only');
     assert.equal(params.ephemeral, true);
     assert.equal(params.isolatedDynamicTools, true);
     assert.deepEqual(params.environments, []);
-    assert.deepEqual(params.dynamicTools.map(t => t.name), ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask', 'skylla_handoff']);
+    const tools = ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask', 'skylla_handoff'];
+    if (params.developerInstructions.includes('Use skylla_run for commands')) tools.push('skylla_run');
+    assert.deepEqual(params.dynamicTools.map(t => t.name), tools);
     assert.equal(params.approvalPolicy, 'on-request');
     assert.equal(params.approvalsReviewer, 'user');
     reply({ thread: { id: threadId }, model: params.model, modelProvider: 'openai', cwd: params.cwd,
       isolatedDynamicTools: scenario !== 'native',
       sandbox: { type: scenario === 'unsafe' ? 'dangerFullAccess' : 'readOnly', networkAccess: false },
       approvalPolicy: params.approvalPolicy, approvalsReviewer: params.approvalsReviewer });
+  } else if (method === 'command/exec') {
+    assert.deepEqual(params.command, ['git', 'status', '--short']);
+    assert.equal(params.cwd, process.cwd());
+    assert.deepEqual(params.sandboxPolicy, { type: 'dangerFullAccess' });
+    reply({ exitCode: 0, stdout: 'fixture status', stderr: '' });
   } else if (method === 'account/rateLimits/read') {
     reply({ rateLimits: { primary: { usedPercent: 33, windowDurationMins: 300, resetsAt: 123 }, credits: 'PRIVATE_VALUE' } });
   } else if (method === 'thread/compact/start') {
@@ -102,6 +111,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       notify('thread/tokenUsage/updated', { tokenUsage });
     }
     if (text === 'hold' || text === 'lost child') continue;
+    if (text === 'check status' || text.endsWith('\nNew input:\ncheck status')) {
+      write({ method: 'item/tool/call', params: { threadId, turnId: active, callId: 'cmd', tool: 'skylla_run',
+        arguments: { command: ['git', 'status', '--short'] } }, id: 4 });
+      continue;
+    }
     if (text === 'approval') {
       write({ method: 'item/tool/call', params: { threadId, turnId: active, callId: 'ask', tool: 'skylla_ask',
         arguments: { question: 'Continue?' } }, id: orchestration ? 3 : 1 });
@@ -135,6 +149,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.threadId, threadId);
     reply({});
     complete('interrupted', [{ id: 'answer', type: 'agentMessage', phase: 'final_answer', text: '@@SPAWN {}' }]);
+  } else if (orchestration && id === 4) {
+    assert.ok(result.success);
+    assert.match(result.contentItems[0].text, /Exit 0\nfixture status/);
+    complete('completed', [{ type: 'agentMessage', id: 'answer', phase: 'final_answer', text: 'Status checked.' }]);
   } else if (orchestration && id === 3) {
     complete('completed', [{ type: 'agentMessage', id: 'answer', phase: 'final_answer', text: 'Question answered.' }]);
   } else if (orchestration && id === 2) {

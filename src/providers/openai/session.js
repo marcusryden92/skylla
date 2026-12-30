@@ -32,7 +32,7 @@ export class CodexSession extends EventEmitter {
     const mode = this.options.permissionMode ?? 'manual';
     const policy = policyFor(mode);
     this.models = await this.client.connect();
-    await checkConfig(this.client, cwd);
+    await checkConfig(this.client, cwd, mode);
     const chosen = model && model !== 'auto'
       ? this.models.find(m => m.id === model) : this.models.find(m => m.isDefault);
     if (!chosen) throw new Error('Codex model unavailable. Choose a model available to this ChatGPT account.');
@@ -42,7 +42,10 @@ export class CodexSession extends EventEmitter {
     const started = await this.client.request('thread/start', {
       model: chosen.id, modelProvider: 'openai', cwd,
       baseInstructions: 'You are a coding assistant in Skylla. Use the provided workspace tools. Delegate only through Skylla.',
-      developerInstructions: systemPrompt || 'Work within the assigned directory.',
+      developerInstructions: (systemPrompt || 'Work within the assigned directory.') +
+        (mode === 'bypassPermissions'
+          ? '\nUse skylla_run for commands, including tests, Git, and installed tools. It runs from your assigned directory without prompting. Stay within the task. Never use commands to delegate or start other agents. Check exit codes and report actual results.'
+          : '\nShell execution is unavailable to all sessions. You can write tests but cannot execute them or commit. Identify unrun checks and uncommitted changes.'),
       ...policy,
     });
     if (!started?.thread?.id || typeof started.thread.id !== 'string' ||
@@ -253,12 +256,23 @@ export class CodexSession extends EventEmitter {
 export const openai = {
   id: 'openai', label: 'OpenAI · Codex',
   available: () => !!resolveCodexCommand(), modes,
+  auth: {
+    command: resolveCodexCommand,
+    loginArgs: ['login'],
+    statusArgs: ['login', 'status'],
+    status: (stdout, stderr) => {
+      const status = `${stdout}\n${stderr}`;
+      if (/^logged in using chatgpt\b/im.test(status)) return 'signed-in';
+      if (/^(?:not logged in|logged in using an api key)\b/im.test(status)) return 'signed-out';
+      return 'unknown';
+    },
+  },
   capabilities: { attach: false, resume: false, coldResume: true, model: false, mode: false, effort: true },
-  async discover(cwd) {
+  async discover(cwd, mode) {
     const client = new CodexClient({ cwd });
     try {
       const models = await client.connect();
-      await checkConfig(client, cwd);
+      await checkConfig(client, cwd, mode);
       return models;
     } finally { client.close(); }
   },

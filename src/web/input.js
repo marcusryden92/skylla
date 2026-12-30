@@ -118,8 +118,14 @@ input.addEventListener('keydown', e => {
       else if (lastState?.cwd) openRunsBrowser(lastState.cwd);
       return;
     }
-    if (lastState?.launcher) launch({ action: 'new', task: input.value });
-    else fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: input.value }) });
+    if (lastState?.launcher) {
+      const task = input.value;
+      launch({ action: 'new', task }).then(started => {
+        if (started || input.value) return;
+        input.value = task;
+        updateMirror();
+      });
+    } else fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: input.value }) });
     input.value = '';
     updateMirror();
     suggest.style.display = 'none';

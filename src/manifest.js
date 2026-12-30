@@ -22,6 +22,8 @@ export function normalizeManifest(raw) {
     throw new Error('Invalid run sessions');
   if (raw.budget != null && raw.budget !== 'unlimited' && !(Number.isFinite(raw.budget) && raw.budget >= 0))
     throw new Error('Invalid saved budget');
+  if (raw.continuedFrom != null && (typeof raw.continuedFrom !== 'string' || !/^[\w-]{1,80}$/.test(raw.continuedFrom)))
+    throw new Error('Invalid continuation source');
   if (raw.pendingPlan != null && (!record(raw.pendingPlan) || !Array.isArray(raw.pendingPlan.workers)))
     throw new Error('Invalid pending plan');
 
@@ -76,6 +78,7 @@ export function writeManifest(state, runId, totalCost) {
   const tmp = file + '.' + process.pid + '.tmp';
   const data = {
     schemaVersion: VERSION, provider: state.provider, runId, cwd: state.cwd,
+    continuedFrom: state.continuedFrom,
     title: state.title ?? null, budget: Number.isFinite(state.budget) ? state.budget : 'unlimited',
     permMode: state.permMode, totalCost,
     planApproved: state.planApproved, pendingPlan: state.pendingPlan,

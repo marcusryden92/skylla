@@ -1,5 +1,6 @@
 import { mkdirSync, openSync, closeSync, readFileSync, renameSync, writeFileSync, fstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { modes } from './policy.js';
 
 const MAX_FILE = 1024 * 1024;
 const MAX_GENERATIONS = 12;
@@ -20,7 +21,7 @@ function readRecord(runDir, session, generation) {
   try {
     if (fstatSync(fd).size > MAX_FILE) throw new Error('Codex recovery record exceeds size limit');
     const data = JSON.parse(readFileSync(fd, 'utf8'));
-    if (data.version !== 1 || data.threadId !== session.sessionIds[generation - 1] ||
+    if (data.version !== 1 || !modes.includes(data.mode) || data.threadId !== session.sessionIds[generation - 1] ||
         data.name !== session.name || data.cwd !== realpathSync(session.cwd) ||
         !Array.isArray(data.entries) || data.entries.length > MAX_ENTRIES ||
         !data.entries.every(e => ['user', 'assistant'].includes(e?.role) &&
@@ -41,7 +42,7 @@ export function readRecovery(runDir, session) {
       if (generation === last) throw new Error('Latest Codex recovery record is missing');
       continue;
     }
-    if (data.mode !== session.permissionMode) throw new Error('Saved Codex permission mode changed. Resume with its original mode.');
+    // History is quoted text only. The new launch determines tool privileges.
     interrupted ||= !!data.pending || !!data.interrupted;
     entries.push(...data.entries);
   }
@@ -55,12 +56,12 @@ export function codexHistory(runDir, session) {
   } catch { return null; }
 }
 
-export function firstCodexMessage(cwd, id, runDir, record, mode) {
+export function firstCodexMessage(cwd, id, runDir, record) {
   try {
     const data = readRecord(runDir, {
       name: 'orch', cwd: record.cwd ?? cwd, sessionIds: [id],
     }, 1);
-    return data?.mode === mode ? data.entries.find(entry => entry.role === 'user')?.text : null;
+    return data?.entries.find(entry => entry.role === 'user')?.text ?? null;
   } catch { return null; }
 }
 

@@ -4,9 +4,9 @@
 
 ## Current
 
-- **Completed** — 3.1 · Expose controls in both interfaces.
-- **Next** — [3.2 · Verify and document both providers](3.2-release.md). Run the live Claude and dual-provider checks after Claude sign-in, then record the final release status.
-- **Watch for** — The installer, documentation and release fixes are committed. The release remains open pending live Claude verification. Offline, Electron, TUI and live Codex verification passed.
+- **Completed** — 3.1 and the Codex-only verification in [3.2 · Verify and document both providers](3.2-release.md). The installer, documentation and release fixes are in `b1a1d3a`.
+- **Deferred** — The account-backed Claude and dual-provider checks remain open because a Claude account is unavailable. Resume those checks if an authorized account becomes available.
+- **Verification** — Offline, Electron and TUI checks passed with both synthetic providers. Live Codex passed. `npm.cmd test` passed again with 49 offline tests and two smoke tests.
 
 ## History
 

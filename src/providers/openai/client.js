@@ -73,14 +73,14 @@ export class CodexClient extends EventEmitter {
     this.transport.write(JSON.stringify(message) + '\n');
   }
 
-  request(method, params) {
+  request(method, params, timeout = this.timeout) {
     return new Promise((resolve, reject) => {
       if (this.pending.size >= 32) return reject(new Error('Too many pending Codex requests'));
       const id = this.nextId++;
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Codex ${method} timed out. Check session state before retrying.`));
-      }, this.timeout);
+      }, timeout);
       this.pending.set(id, { method, resolve, reject, timer });
       try { this.write({ id, method, params }); }
       catch (err) { clearTimeout(timer); this.pending.delete(id); reject(err); }

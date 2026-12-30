@@ -27,6 +27,21 @@ registerProvider({
   id: 'claude',
   label: 'Claude Code',
   available: () => !!resolveClaudeCommand(),
+  auth: {
+    command: () => {
+      const command = resolveClaudeCommand();
+      return command && { bin: command.cmd, args: command.pre };
+    },
+    loginArgs: ['auth', 'login'],
+    statusArgs: ['auth', 'status'],
+    status: stdout => {
+      try {
+        const { loggedIn } = JSON.parse(stdout);
+        if (typeof loggedIn === 'boolean') return loggedIn ? 'signed-in' : 'signed-out';
+      } catch { /* Unrecognized CLI output. */ }
+      return 'unknown';
+    },
+  },
   models: MODEL_ALIASES,
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   modes: ['acceptEdits', 'manual', 'auto', 'bypassPermissions'],

@@ -44,6 +44,11 @@ export function spawnWorker({ name, model, prompt, worktree }) {
   const blocked = state.provider === 'openai' && !chosen
     ? `Unavailable Codex model "${model}".` : checkOpenAiTurn(null, chosen?.id ?? model);
   if (blocked) return rejectDirective('SPAWN rejected: ' + blocked);
+  if (state.provider === 'openai') {
+    const approved = state.pendingPlan?.workers.find(w => w.name === name);
+    if (!approved || chooseCodexModel(approved.model)?.id !== chosen.id)
+      return rejectDirective(`SPAWN rejected: ${name} on ${model} is outside the approved plan. Use the approved name and model or submit a new @@PLAN.`);
+  }
 
   // advisory only: the orchestrator weighs the meters and decides; the harness
   // doesn't silently override its model choice (the human can still /model)

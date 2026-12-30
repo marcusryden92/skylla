@@ -46,7 +46,9 @@ export function handleUserInput(text, requestId) {
       state.planApproved = true;
       saveManifest();
       state.orchestrator?.pushLine('[skylla] plan APPROVED');
-      sysToOrch('Plan APPROVED by the user. Proceed with the approved spawns.');
+      const assignments = state.provider === 'openai'
+        ? state.pendingPlan.workers.map(w => `${w.name} on ${w.model}`).join(', ') : '';
+      sysToOrch('Plan APPROVED by the user. Proceed with the approved spawns.' + (assignments ? ' Approved workers include ' + assignments + '.' : ''));
     }
     return rerender();
   }
@@ -131,7 +133,11 @@ export function handleUserInput(text, requestId) {
   const pm = text.match(/^\/mode(?:\s+(\S+))?\s*$/);
   if (pm) {
     const mode = pm[1] && PERM_MODES[pm[1].toLowerCase()];
-    if (!mode) state.orchestrator?.pushLine(`[skylla] mode is ${state.permMode}. Use /mode ask | auto | bypass | manual`);
+    if (state.provider === 'openai') {
+      const current = state.permMode === 'bypassPermissions' ? 'Bypass (edits and commands)'
+        : state.permMode === 'acceptEdits' ? 'Accept edits (no commands)' : 'Ask before edits (no commands)';
+      state.orchestrator?.pushLine(`[skylla] ${current}. Choose --mode bypass, bypass-edits or manual at launch. Plan approval is separate.`);
+    } else if (!mode) state.orchestrator?.pushLine(`[skylla] mode is ${state.permMode}. Use /mode ask | auto | bypass | manual`);
     else setPermMode(mode);
     return rerender();
   }

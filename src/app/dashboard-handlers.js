@@ -9,8 +9,9 @@ import { scanProcesses, buildProcReport, killTree } from '../util/procs.js';
 import { branchDiff, mergeBranch, discardBranch, gitGraph } from '../util/git.js';
 import { state, ctx, layoutFile, saveManifest, sessionByName, sysToOrch } from './context.js';
 import { handleUserInput } from './commands.js';
-import { closeCodexRun, findSavedRun, startFromLauncher, validateWindowLaunch } from './launch.js';
+import { closeCodexRun, continueWithProvider, findSavedRun, providerContinuation, startFromLauncher, validateWindowLaunch } from './launch.js';
 import { getProvider } from '../providers/index.js';
+import { providerAuth } from './provider-auth.js';
 
 // another skylla process, detached from this one (new window, /restart replacement)
 export function spawnSelf(args, opts = {}) {
@@ -24,6 +25,9 @@ const processIdentity = row => row?.Started ? JSON.stringify([row.Started, row.N
 export const handlers = {
   onInput: handleUserInput,
   onStart: opts => startFromLauncher(opts),
+  onProviderAuth: providerAuth,
+  onProviderContinuation: providerContinuation,
+  onContinueWithProvider: continueWithProvider,
   onCatalog: async ({ provider, dir }) => {
     const adapter = getProvider(provider);
     const cwd = normDir(dir || state.cwd);
@@ -143,6 +147,7 @@ export const handlers = {
     try { writeFileSync(layoutFile(), JSON.stringify(tree)); } catch { /* disk hiccup, layout stays in memory */ }
   },
   onUpload: (target, name, buf) => {
+    if (ctx.switchingRun) return false;
     const dir = join(state.runDir, 'uploads');
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${Date.now()}-${name}`);

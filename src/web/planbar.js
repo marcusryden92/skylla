@@ -14,7 +14,9 @@ export function renderPlan(s) {
   if (!show) return;
   const p = s.pendingPlan;
   const ws = (p.workers ?? []).filter(Boolean).map(w => `${w.name}:${w.model}`).join('  ');
-  document.getElementById('plan-det').textContent = `${p.summary ?? ''}  —  ${ws}`;
+  const detail = document.getElementById('plan-det');
+  detail.textContent = [ws, p.summary].filter(Boolean).join('  —  ');
+  detail.title = detail.textContent;
   document.getElementById('plan-est').textContent = Number.isFinite(p.estimate_eq)
     ? `~$${p.estimate_eq}${s.provider === 'openai' ? ' API estimate' : 'eq'}` : '';
 }

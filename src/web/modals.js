@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { lastState } from './render.js';
 import { ensureTrust, launcherProvider, runRowHtml } from './launcher.js';
-import { fetchCatalog, fillSelect, modeLabels } from './providers.js';
+import { fetchCatalog, fillSelect, modeLabel, codexModeHint, confirmCodexBypass } from './providers.js';
 
 // Open Folder: Electron-only (needs the native directory picker).
 // Picker -> modal: choose model + new window or reuse this one.
@@ -24,10 +24,11 @@ async function loadFolderCatalog() {
     if (version !== modalCatalogVersion) return;
     fillSelect(modalModel, [['auto', 'Auto'], ...catalog.models.map(m => [m.id, m.label])],
       provider === lastState?.provider ? (provider === 'openai' ? lastState.orchestrator?.model : lastState.orchestrator?.label) ?? 'auto' : 'auto');
-    fillSelect(modalMode, catalog.modes.map(id => [id, modeLabels[id] ?? id]),
-      catalog.modes.includes(lastState?.permMode) ? lastState.permMode : 'acceptEdits');
+    fillSelect(modalMode, catalog.modes.map(id => [id, modeLabel(provider, id)]),
+      provider === lastState?.provider && lastState.permMode !== 'bypassPermissions' && catalog.modes.includes(lastState.permMode)
+        ? lastState.permMode : 'acceptEdits');
     modalHint.textContent = catalog.available
-      ? provider === 'openai' ? 'Cold resume restores saved context. Shell commands are unavailable.' : ''
+      ? provider === 'openai' ? 'Cold resume restores saved context. ' + codexModeHint : ''
       : provider === 'openai' ? 'Install Codex CLI and run codex login.' : 'Install Claude Code and sign in.';
     modalModel.disabled = modalMode.disabled = false;
   } catch (e) {
@@ -57,6 +58,7 @@ async function openFolder(payload) {
 async function doOpen(mode) {
   if (modalModel.disabled) return;
   const provider = modalProvider.value;
+  if (provider === 'openai' && modalMode.value === 'bypassPermissions' && !confirmCodexBypass(modalDir)) return;
   if (provider === 'claude') await ensureTrust(modalDir);
   if (await openFolder({
     dir: modalDir, model: modalModel.value, mode, provider, permMode: modalMode.value,

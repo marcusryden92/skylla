@@ -30,6 +30,7 @@
     <b>SKYLLA</b>
     <span class="lbl" id="active-provider"></span>
     <button id="open-folder" hidden>Open Folder</button>
+    <button id="accounts-btn" hidden>Accounts</button>
     <button id="shell-btn" title="toggle the shared shell console tile">Shell</button>
     <button id="git-btn" title="toggle a read-only git history tile">Git</button>
     <button id="resume-btn" title="resume this folder's latest run in a new window">Resume</button>
@@ -109,6 +110,7 @@
           <option value="claude">Claude Code</option>
           <option value="openai">OpenAI · Codex</option>
         </select>
+        <button class="lbtn" id="l-accounts" hidden>Sign in…</button>
         <div class="lhint" id="l-provider-hint" aria-live="polite"></div>
         <div class="lmodels" id="l-models">
           <span class="spacer"></span>
@@ -137,6 +139,36 @@
       </div>
     </div>
   </div>
+  <dialog id="accounts" aria-labelledby="accounts-title">
+    <form method="dialog" class="account-head">
+      <h2 id="accounts-title">Provider accounts</h2>
+      <button class="lbtn">Close</button>
+    </form>
+    <div class="account-row" data-account="openai">
+      <div><strong>OpenAI · Codex</strong><div class="lhint" role="status"></div></div>
+      <button class="lbtn" type="button" aria-label="Sign in with ChatGPT" disabled>Sign in</button>
+    </div>
+    <div class="account-row" data-account="claude">
+      <div><strong>Claude Code</strong><div class="lhint" role="status"></div></div>
+      <button class="lbtn" type="button" aria-label="Sign in with Claude" disabled>Sign in</button>
+    </div>
+  </dialog>
+  <dialog id="provider-switch" aria-labelledby="provider-switch-title">
+    <form method="dialog" class="account-head">
+      <h2 id="provider-switch-title">Switch provider</h2>
+      <button class="lbtn">Cancel</button>
+    </form>
+    <p id="switch-caption"></p>
+    <label for="switch-model">Model</label>
+    <select id="switch-model" disabled></select>
+    <label for="switch-handoff">Handoff to send</label>
+    <textarea id="switch-handoff" rows="9" placeholder="Describe the goal, progress, and what to do next."></textarea>
+    <div class="lhint" id="switch-error" role="status"></div>
+    <div class="account-head">
+      <button class="lbtn" id="switch-accounts" hidden>Provider accounts…</button>
+      <button class="lbtn primary" id="switch-confirm" disabled>Send handoff and switch</button>
+    </div>
+  </dialog>
   <div id="grid" class="none"><div id="drophint" hidden></div></div>
   <div id="planbar" hidden>
     <span class="ttl">PLAN</span>
@@ -235,7 +267,7 @@
   <div id="statusbar">
     <span>run <b id="s-run">$0.00eq</b></span>
     <span>week <b id="s-week">$0.00eq</b></span>
-    <span id="s-plan-wrap" hidden>plan <b id="s-plan"></b></span>
+    <span id="s-plan-wrap" hidden><span id="s-plan-label">plan</span> <b id="s-plan"></b></span>
     <span>burn <b id="s-burn">0.00</b>/min</span>
     <span>workers <b id="s-workers">0/0</b></span>
     <span id="s-cap-wrap" title="run budget cap: click to change (or /budget 30, /budget +10, /budget unlimited)" style="cursor:pointer">cap <b id="s-cap">0</b>eq</span>

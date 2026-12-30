@@ -3,8 +3,10 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { orchestrationReply } from './orchestration.js';
+import { fakeAuth } from './auth.js';
 
 const args = process.argv.slice(2);
+if (await fakeAuth('claude', args)) process.exit();
 const flag = key => args.includes(key) && args[args.indexOf(key) + 1];
 const id = flag('--session-id') || flag('--resume');
 if (!id || flag('--input-format') !== 'stream-json' || flag('--output-format') !== 'stream-json')

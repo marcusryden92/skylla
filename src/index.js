@@ -11,7 +11,7 @@ import { parseBudget } from './util/budget.js';
 import { state, ctx, initContext, prepareRunDir, rerender } from './app/context.js';
 import { startMonitors } from './app/monitors.js';
 import { startOrchestrator } from './app/orch.js';
-import { closeCodexRun, resumeRun, stopSessions, validateCodexLaunch } from './app/launch.js';
+import { closeCodexRun, resumeRun, savedCodexMode, stopSessions, validateCodexLaunch } from './app/launch.js';
 import { handleUserInput } from './app/commands.js';
 import { claimCodexRun } from './providers/openai/owner.js';
 
@@ -67,7 +67,7 @@ if (!startIdle && provider === 'openai') {
     } else if (existsSync(runDir)) {
       throw new Error('A run already uses this ID. Retry to start a new run.');
     }
-    const mode = (cli.permModeFromArgs ? cli.permMode : manifest?.permMode) ?? cli.permMode;
+    const mode = cli.permModeFromArgs ? cli.permMode : savedCodexMode(manifest);
     const launch = await validateCodexLaunch({
       cwd: cli.cwd, model: manifest?.orchestrator.model ?? cli.orchModel,
       effort: manifest?.orchestrator.effort ?? cli.effort, budget: state.budget, mode, recovery: !!manifest,

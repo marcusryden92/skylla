@@ -3,6 +3,7 @@ import { Box, Text, useStdout, useStdin, useInput } from 'ink';
 import { multiplier, resolvePricing } from './pricing.js';
 import { formatSpend, runSessions, spendStatus } from './util/spend.js';
 import { askQuestions, summarizeInput } from './util/stream.js';
+import { quotaSummary } from './web/quota.js';
 
 const h = React.createElement;
 
@@ -133,9 +134,10 @@ export function App({ state, onSubmit }) {
   const prompt = req?.tool === 'AskUserQuestion'
     ? `@${waiting.name} /answer · ${askQuestions(req.input).map(q => q.question).join(' / ')}`
     : req ? `@${waiting.name} /allow or /deny · ${req.detail ?? summarizeInput(req.input, waiting.cwd, 160)}`
-      : state.pendingPlan && !state.planApproved ? `/approve or /reject · ${state.pendingPlan.summary}` : null;
+      : state.pendingPlan && !state.planApproved ? ['/approve or /reject',
+        ...state.pendingPlan.workers.map(w => `${w.name}:${w.model}`), state.pendingPlan.summary].join(' · ') : null;
   const quotas = state.provider === 'openai'
-    ? (state.planUsage?.windows ?? []).map(w => `${w.minutes ?? '?'}m ${w.percent}%`).join(' / ') || 'unavailable' : null;
+    ? quotaSummary(state.planUsage?.windows) : null;
 
   return h(Box, { flexDirection: 'column', height: rows + 3 },
     h(OrchestratorPanel, { orchestrator: state.orchestrator, height: orchH, width: stdout?.columns ?? 120 }),

@@ -34,7 +34,7 @@ function permissionMode(mode) {
   return mode;
 }
 
-export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onCatalog, onGitTree, onLines, onInstances, onQuit, onProcs, onProcKill, host = '127.0.0.1', port = 0, token = null }) {
+export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onCatalog, onProviderAuth, onProviderContinuation, onContinueWithProvider, onGitTree, onLines, onInstances, onQuit, onProcs, onProcKill, host = '127.0.0.1', port = 0, token = null }) {
   // the dashboard UI: index.html plus the stylesheet and ES modules it loads
   const webDir = join(dirname(fileURLToPath(import.meta.url)), 'web');
   const htmlPath = join(webDir, 'index.html');
@@ -75,6 +75,19 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       res.writeHead(401).end('unauthorized');
       return;
     }
+    const localPort = srv.address()?.port;
+    const localHost = [`127.0.0.1:${localPort}`, `localhost:${localPort}`, `[::1]:${localPort}`].includes(req.headers.host);
+    const localDashboard = token && isLocal && localHost && req.headers.origin === `http://${req.headers.host}`;
+    const launchMode = (mode, provider) => {
+      if (mode === 'bypassPermissions' && provider !== 'claude' && !localDashboard)
+        throw new Error('Enable Codex Bypass from the local dashboard.');
+      return permissionMode(mode);
+    };
+    if (state.provider === 'openai' && state.permMode === 'bypassPermissions' &&
+        req.method === 'POST' && !localDashboard && !['/quit', '/window-closed'].includes(u.pathname)) {
+      res.writeHead(403).end('Codex Bypass input requires the local dashboard.');
+      return;
+    }
     if (u.pathname === '/events') {
       res.writeHead(200, {
         'content-type': 'text/event-stream',
@@ -99,7 +112,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
           const payload = JSON.parse(body);
           const opts = launchOptions(payload);
           if (!opts.dir || !['current', 'resume', 'new'].includes(payload.mode)) throw new Error('Invalid folder action.');
-          out = await onOpenFolder?.({ ...opts, mode: payload.mode, permMode: permissionMode(payload.permMode) });
+          out = await onOpenFolder?.({ ...opts, mode: payload.mode, permMode: launchMode(payload.permMode, opts.provider) });
         } catch (e) { out = { ok: false, text: e.message }; }
         sendJson(res, out ?? { ok: false, text: 'unavailable' });
       });
@@ -182,7 +195,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
         let out = { ok: false, text: 'bad request' };
         try {
           const payload = JSON.parse(body);
-          out = await onStart?.({ ...launchOptions(payload), mode: permissionMode(payload.mode) })
+          out = await onStart?.({ ...launchOptions(payload), mode: launchMode(payload.mode, payload.provider) })
             ?? { ok: false, text: 'unavailable' };
         } catch (e) { out = { ok: false, text: String(e.message ?? e) }; }
         sendJson(res, out);
@@ -193,6 +206,36 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
         const opts = launchOptions({ provider, dir: u.searchParams.get('dir') });
         sendJson(res, await onCatalog?.(opts) ?? { ok: false, text: 'unavailable' });
       } catch (e) { sendJson(res, { ok: false, text: e.message }); }
+    } else if (['/provider-auth', '/provider-continuation'].includes(u.pathname) && ['GET', 'POST'].includes(req.method)) {
+      const start = req.method === 'POST';
+      if (!token || !isLocal || !localHost || (start && req.headers.origin !== `http://${req.headers.host}`)) {
+        res.writeHead(403).end();
+        return;
+      }
+      res.setHeader('cache-control', 'no-store');
+      if (u.pathname === '/provider-continuation') {
+        if (!start) {
+          sendJson(res, onProviderContinuation?.() ?? { ok: false, text: 'Unavailable.' });
+          return;
+        }
+        readBody(req, res, async body => {
+          let out;
+          try {
+            const payload = JSON.parse(body);
+            const { provider, model, runId: sourceId } = launchOptions(payload);
+            out = await onContinueWithProvider?.({ provider, model, sourceId, handoff: payload.handoff });
+          } catch (e) { out = { ok: false, text: e.message }; }
+          sendJson(res, out ?? { ok: false, text: 'Unavailable.' });
+        });
+        return;
+      }
+      const provider = u.searchParams.get('provider');
+      if (!['claude', 'openai'].includes(provider)) {
+        res.writeHead(400).end();
+        return;
+      }
+      try { sendJson(res, await onProviderAuth?.(provider, { start }) ?? { provider, status: 'unknown' }); }
+      catch { sendJson(res, { provider, status: 'unknown' }); }
     } else if (u.pathname === '/runs') {
       const out = onListRuns?.(u.searchParams.get('dir') ?? '') ?? [];
       sendJson(res, out);
@@ -212,6 +255,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       }
       const name = (u.searchParams.get('name') || 'upload.bin').replace(/[^\w.\- ()]/g, '_').slice(0, 120);
       const target = u.searchParams.get('target') || '';
+      const uploadRunDir = state.runDir;
       const chunks = [];
       let size = 0;
       req.on('data', c => {
@@ -220,7 +264,11 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
         chunks.push(c);
       });
       req.on('end', () => {
-        try { onUpload?.(target, name, Buffer.concat(chunks)); res.writeHead(204).end(); }
+        try {
+          if (state.runDir !== uploadRunDir || onUpload?.(target, name, Buffer.concat(chunks)) === false)
+            res.writeHead(409).end('The run changed before the upload finished.');
+          else res.writeHead(204).end();
+        }
         catch { res.writeHead(500).end(); }
       });
     } else {

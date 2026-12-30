@@ -10,6 +10,7 @@ import { closeCodexRun, startFromLauncher } from '../src/app/launch.js';
 import { handleUserInput as input } from '../src/app/commands.js';
 import { parseArgs } from '../src/util/args.js';
 import { readManifest } from '../src/manifest.js';
+import { codexOrchestratorPrompt, parseDirectives } from '../src/orchestrator.js';
 
 const cli = fileURLToPath(new URL('../src/index.js', import.meta.url));
 process.env.SKYLLA_CODEX_CLI = fileURLToPath(new URL('./fixtures/codex.js', import.meta.url));
@@ -25,6 +26,43 @@ function repo() {
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture');
   return cwd;
 }
+
+test('Codex uses an available implementation model in examples while preserving the planner', () => {
+  const astra = { id: 'gpt-6.3-astra', isDefault: true };
+  const sol = { id: 'gpt-6.2-sol' };
+  const luna = { id: 'gpt-6-luna' };
+  for (const [catalog, expected] of [[[astra, luna, sol], sol], [[astra, luna], luna], [[astra], astra]]) {
+    const prompt = codexOrchestratorPrompt(astra.id, catalog);
+    const directives = parseDirectives(prompt);
+    assert.equal(directives.find(d => d.kind === 'PLAN').workers[0].model, expected.id);
+    assert.equal(directives.find(d => d.kind === 'SPAWN').model, expected.id);
+    assert.equal(directives.find(d => d.kind === 'HANDOFF').model, astra.id);
+  }
+});
+
+test('Codex edit bypass keeps plan approval and enforces the approved worker model', async t => {
+  const cwd = project();
+  const cli = parseArgs(['--provider', 'openai', '--mode', 'bypass-edits'], cwd);
+  initContext(cli, { budget: 10, startIdle: true });
+  t.after(() => closeCodexRun({ cancel: true }));
+  const opened = await startFromLauncher({ dir: cwd, provider: 'openai', mode: cli.permMode });
+  assert.equal(opened.ok, true, opened.text);
+  const o = state.orchestrator;
+  await until(() => o.ready, 'orchestrator');
+  assert.equal(o.effectiveMode, 'acceptEdits');
+  o.emit('text', '@@PLAN {"summary":"Use default","workers":[{"name":"build","model":"auto"}]}');
+  assert.equal(state.pendingPlan.workers[0].model, 'gpt-6.3-astra');
+  o.emit('text', '@@PLAN {"summary":"Implement","workers":[{"name":"build","model":"gpt-6-luna"}]}');
+  assert.equal(state.planApproved, false);
+  input('/approve');
+  await until(() => o.status === 'idle', 'approval processed');
+  o.emit('text', '@@SPAWN {"name":"build","model":"gpt-6.3-astra","prompt":"wrong model"}');
+  assert.equal(state.workers.length, 0);
+  assert.match(o.lines.join('\n'), /outside the approved plan/);
+  o.emit('text', '@@SPAWN {"name":"build","model":"gpt-6-luna","prompt":"right model"}');
+  await until(() => state.workers[0]?.ready, 'approved worker');
+  assert.equal(state.workers[0].model, 'gpt-6-luna');
+});
 
 for (const provider of ['claude', 'openai']) {
   test(`${provider} follows plan approval, a visible worktree assignment and one final report`, async t => {
@@ -65,6 +103,36 @@ for (const provider of ['claude', 'openai']) {
     }
   });
 }
+
+test('Codex Bypass runs commands in the assigned worktree and needs fresh opt-in on resume', async t => {
+  const cwd = repo();
+  initContext(parseArgs([], cwd), { budget: 10, startIdle: true });
+  t.after(() => closeCodexRun({ cancel: true }));
+  const opened = await startFromLauncher({ dir: cwd, provider: 'openai', task: 'run fixture' });
+  assert.equal(opened.ok, true, opened.text);
+  await until(() => state.pendingPlan, 'plan');
+  input('/approve');
+  await until(() => state.workers[0]?.status === 'idle', 'worktree worker');
+  const runId = readManifest(state.runDir).runId;
+  const resume = async mode => {
+    await closeCodexRun();
+    const result = await startFromLauncher({ dir: cwd, action: 'resume', runId, mode });
+    assert.equal(result.ok, true, result.text);
+    await until(() => state.orchestrator.ready && state.workers[0]?.ready, 'resumed all sessions');
+  };
+  await resume('bypassPermissions');
+  assert.equal(state.orchestrator.effectiveMode, 'bypassPermissions');
+  const w = state.workers[0];
+  assert.equal(w.effectiveMode, 'bypassPermissions');
+  assert.equal(w.cwd, join(cwd, '.skylla', 'trees', 'review'));
+  input('@review check status');
+  await until(() => w.lines.includes('Status checked.'), 'command result');
+  assert.equal(state.shellLog[0].w, 'review');
+  await resume();
+  assert.equal(state.orchestrator.effectiveMode, 'acceptEdits');
+  assert.equal(state.workers[0].effectiveMode, 'acceptEdits');
+  assert.ok(state.workers[0].lines.some(line => line.includes('Status checked.')));
+});
 
 test('Codex compacts, clears and hands off through a bounded file on either role', async t => {
   const cwd = repo();
@@ -126,6 +194,6 @@ test('CLI validates provider and model before creating a Codex run', () => {
   assert.match(run('--provider', 'wrong').stderr, /Use --provider/);
   assert.match(run('--provider', 'openai', '--orch-model', 'unknown', '--tui', 'task').stderr, /model.*unavailable/);
   assert.match(run('--provider', 'openai', '--orch-model', 'Model-A', '--tui', 'task').stderr, /rates are unavailable/);
-  assert.match(run('--provider', 'openai', '--mode', 'bypass', '--tui', 'task').stderr, /supports ask and manual/);
+  assert.match(run('--provider', 'openai', '--mode', 'auto', '--tui', 'task').stderr, /supports --mode bypass-edits/);
   assert.equal(existsSync(join(cwd, '.skylla', 'runs')), false);
 });

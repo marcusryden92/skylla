@@ -8,7 +8,7 @@ import { buildReport } from '../util/report.js';
 import { state, ctx, rerender, saveManifest, sysToOrch, checkOpenAiTurn, rejectDirective } from './context.js';
 import { applyRateLimit } from './monitors.js';
 import { spawnWorker, killWorker, recordShell } from './workers.js';
-import { acceptCodexHandoff, cancelCodexHandoff, codexModels, startCodexHandoff } from './codex-controls.js';
+import { acceptCodexHandoff, cancelCodexHandoff, chooseCodexModel, codexModels, startCodexHandoff } from './codex-controls.js';
 import { usableHandoff } from '../util/handoff.js';
 
 export const currentOrchModel = () => state.provider === 'openai' ? state.orchestrator?.model ?? ctx.orchModel
@@ -146,12 +146,21 @@ function runDirective(d) {
     if (typeof d.summary !== 'string' || !d.summary.trim()) return rejectDirective('PLAN rejected: provide a summary.');
     const workers = Array.isArray(d.workers) ? d.workers.filter(w => w && typeof w.name === 'string' && typeof w.model === 'string')
       .map(({ name, model, task }) => ({ name, model, task: typeof task === 'string' ? task : undefined })) : [];
+    if (state.provider === 'openai') {
+      // Resolve "auto" before approval so the user sees the actual model and
+      // a later change to the account default cannot change that approval.
+      for (const w of workers) {
+        const selected = chooseCodexModel(w.model);
+        if (!selected) return rejectDirective(`PLAN rejected: unavailable Codex model "${w.model}".`);
+        w.model = selected.id;
+      }
+    }
     const plan = { summary: d.summary, workers, estimate_eq: Number.isFinite(d.estimate_eq) && d.estimate_eq >= 0 ? d.estimate_eq : undefined };
     if (state.provider === 'openai' && JSON.stringify(state.pendingPlan) === JSON.stringify(plan)) return;
     state.pendingPlan = plan;
-    state.planApproved = !!ctx.cli.autoApprove;
+    state.planApproved = !!ctx.cli.autoApprove && !state.continuedFrom;
     saveManifest();
-    if (ctx.cli.autoApprove) {
+    if (state.planApproved) {
       sysToOrch('Plan auto-approved (--auto-approve). Proceed.');
     } else if (state.provider === 'claude') {
       sysToOrch('Plan received. The user must approve it - do NOT spawn until you get confirmation.');
@@ -205,6 +214,7 @@ export function buildOrchestrator(model) {
     if (o.provider === 'openai' && o.session?.turn?.handoff)
       return acceptCodexHandoff(o, text, () => { o.systemPrompt = orchSysPrompt(o.model); });
     if (/^===HANDOFF_DONE===\s*$/m.test(text) && o.escalating) return finishHandoff(o, text);
+    o.lastReply = text.slice(0, 6000);
     for (const d of parseDirectives(text)) runDirective(d);
   });
   o.on('result', result => {

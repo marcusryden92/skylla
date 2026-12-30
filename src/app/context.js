@@ -17,7 +17,7 @@ export const ctx = {};
 export function initContext(cli, { runId, runDir, budget, startIdle, entry, provider = 'claude' }) {
   const weekly = readWeeklySpend();
   Object.assign(state, {
-    cwd: cli.cwd, runDir, provider,
+    cwd: cli.cwd, runDir, provider, continuedFrom: undefined,
     permMode: cli.permMode,
     launcher: startIdle, // true = start screen shown, no sessions running
     budgetFromArgs: cli.budgetFromArgs, // --budget given: the start screen prefills it over the remembered value
