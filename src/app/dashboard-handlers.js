@@ -28,6 +28,8 @@ export const handlers = {
     const adapter = getProvider(provider);
     const cwd = normDir(dir || state.cwd);
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('Choose an existing folder.');
+    const paused = provider === 'openai' && process.env.SKYLLA_DISABLE_OPENAI === '1';
+    if (paused) throw new Error('New Codex runs are paused by SKYLLA_DISABLE_OPENAI.');
     const available = adapter.available();
     const models = adapter.discover && available ? await adapter.discover(cwd)
       : Object.keys(adapter.models ?? {}).map(id => ({ id, label: id, efforts: adapter.efforts }));

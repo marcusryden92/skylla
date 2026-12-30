@@ -1,14 +1,19 @@
 # skylla installer: add repo to user PATH + create the desktop-style shortcut.
 # Run via install.cmd (or: powershell -ExecutionPolicy Bypass -File install.ps1)
+param([switch]$ShortcutOnly)
+
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # 1. add this folder to the user PATH (so `skylla` works in any terminal)
-$user = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (($user -split ';') -notcontains $dir) {
-  [Environment]::SetEnvironmentVariable('Path', "$user;$dir", 'User')
-  Write-Output "added to PATH: $dir (open a new terminal to use 'skylla')"
-} else {
-  Write-Output "already on PATH: $dir"
+if (-not $ShortcutOnly) {
+  $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (($user -split ';') -notcontains $dir) {
+    $nextPath = if ($user) { "$user;$dir" } else { $dir }
+    [Environment]::SetEnvironmentVariable('Path', $nextPath, 'User')
+    Write-Output "added to PATH: $dir (open a new terminal to use 'skylla')"
+  } else {
+    Write-Output "already on PATH: $dir"
+  }
 }
 
 # 2. shortcut with icon, pointing at the hidden-console launcher

@@ -5,8 +5,8 @@
 ## Current
 
 - **Completed** — 3.1 · Expose controls in both interfaces.
-- **Next** — [3.2 · Verify and document both providers](3.2-release.md). Update setup and record actual results in the verification matrix.
-- **Watch for** — Electron has passed the synthetic provider UI smoke test. Live Claude and Codex turns and the interactive TUI matrix still need verification.
+- **Next** — [3.2 · Verify and document both providers](3.2-release.md). Run the live Claude and dual-provider checks after Claude sign-in, then record the final release status.
+- **Watch for** — The installer, documentation and release fixes are committed. The release remains open pending live Claude verification. Offline, Electron, TUI and live Codex verification passed.
 
 ## History
 
@@ -108,6 +108,15 @@
 - **Verification** — `npm.cmd test` passed 49 offline tests and two smoke tests. [Electron smoke](../../../test/provider-ui.cjs) passed with Electron 45.5.0 and synthetic Codex. The HTTP test exercised startup validation, preference storage, new-window arguments and provider-preserving resume.
 - **Risks or blockers** — The interactive TUI and live provider release matrix are still open. No account-backed prompt was used in this step.
 - **Next** — [3.2 · Verify and document both providers](3.2-release.md). Add installer options and document verified setup, recovery and rollback paths.
+
+### 3.2 · Verify and document both providers · 2026-12-30
+
+- **Base and commit** — `8e1e88a` → `Prepare Skylla release setup for Claude and Codex`
+- **Changes** — Added optional provider installation, refreshed the npm lock and generated the Windows shortcut per checkout. Updated setup and recovery docs, added a switch to pause new Codex runs, and fixed direct TUI shutdown and session attachment availability.
+- **Decisions** — The stale tracked shortcut was removed from the Git index. The locally generated shortcut targets this checkout. `SKYLLA_DISABLE_OPENAI=1` pauses new Codex runs while preserving stored histories.
+- **Verification** — A clean checkout passed `npm.cmd ci` and `npm.cmd test`, and its generated shortcut opened the dashboard. Synthetic Electron and TUI checks passed for both providers. Live Codex completed the plan, worker, report, estimates, manual edit approval, stop and cold resume paths. See the [verification matrix](3.2-release.md#verification-matrix).
+- **Risks or blockers** — Native Claude Code 2.1.358 was verified in a disposable signed-out profile. Live Claude and the account-backed dual-provider rows need Claude sign-in. The release step is still open under [the execution rules](RULES.md).
+- **Next** — Sign in with an authorized Claude account, run the disposable Claude and dual-provider checks, and commit the final verification matrix.
 
 ## Entry template
 

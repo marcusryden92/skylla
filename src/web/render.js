@@ -123,5 +123,8 @@ export function render(s) {
   const shell = document.getElementById('shell-btn');
   shell.disabled = !s.controls.shell;
   shell.title = s.controls.shell ? 'Toggle the shared shell console tile.' : 'Codex sessions have no shell access.';
+  const attach = document.getElementById('attach');
+  attach.disabled = !s.controls.upload;
+  attach.title = s.controls.upload ? 'Attach a file to the current session.' : 'Attachments are unavailable in this session.';
   document.getElementById('active-provider').textContent = s.launcher ? '' : s.providers.find(p => p.id === s.provider)?.label ?? '';
 }

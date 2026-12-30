@@ -6,6 +6,7 @@ const { mkdtempSync, mkdirSync, rmSync, readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const { once } = require('node:events');
 
 const root = mkdtempSync(join(tmpdir(), 'skylla-electron-test-'));
 const cwd = join(root, 'project');
@@ -97,9 +98,28 @@ app.whenReady().then(async () => {
     const prefs = JSON.parse(readFileSync(join(root, '.skylla', 'prefs.json'), 'utf8'));
     assert.equal(prefs['skylla.launcherProvider'], 'openai');
     assert.equal(prefs['skylla.launcherModel.openai'], 'gpt-6-luna');
-    console.log('Electron UI smoke passed: provider selection, capability controls, question, denial, model handoff, interrupt and history.');
+    await closeCodexRun();
+    const switched = await js(`fetch('/open?t=fixture', { method: 'POST', body: JSON.stringify({
+      dir: ${JSON.stringify(cwd)}, mode: 'current', provider: 'claude', model: 'sonnet', permMode: 'manual'
+    }) }).then(response => response.json())`);
+    assert.equal(switched.ok, true, switched.text);
+    await check('document.getElementById("active-provider").textContent === "Claude Code"', 'Claude title bar');
+    assert.equal(await js('!document.getElementById("shell-btn").disabled && !document.getElementById("restart-btn").disabled'), true);
+    await input('controls');
+    await check('document.querySelector(".permbar:not([hidden])")?.textContent.includes("echo example")', 'Claude command card');
+    await js('document.querySelector(".p-deny").click()');
+    await check('document.querySelector(".askcard:not([hidden])")?.textContent.includes("Color?")', 'Claude question');
+    await js('document.querySelector(".aq-opt").click()');
+    await check('!document.querySelector(".askcard:not([hidden])")', 'Claude question answered');
+    assert.ok(trustChecks > 0);
+    console.log('Electron UI smoke passed on both providers: provider selection, capability controls, question, denial, model handoff, interrupt and history.');
   } finally {
-    await closeCodexRun({ cancel: true });
+    if (state.provider === 'openai') await closeCodexRun({ cancel: true });
+    else if (state.orchestrator?.active) {
+      const exited = once(state.orchestrator, 'exit');
+      state.orchestrator.kill();
+      await exited;
+    }
     await close();
     win.destroy();
   }

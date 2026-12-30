@@ -107,6 +107,8 @@ export async function validateWindowLaunch({ dir, provider, model, effort, mode,
 }
 
 export async function validateCodexLaunch({ cwd, model, effort, mode, budget, recovery }) {
+  if (!recovery && process.env.SKYLLA_DISABLE_OPENAI === '1')
+    throw new Error('New Codex runs are paused by SKYLLA_DISABLE_OPENAI.');
   const adapter = getProvider('openai');
   if (!adapter.modes.includes(mode)) throw new Error('Codex supports ask and manual permission modes.');
   if (!adapter.available()) throw new Error('Install Codex CLI and run codex login to sign in with ChatGPT.');
@@ -167,21 +169,25 @@ export async function closeCodexRun({ cancel = false } = {}) {
   const sessions = [state.orchestrator, ...state.workers].filter(w => w?.active);
   if (!cancel && sessions.some(w => w.status === 'running'))
     throw new Error('Codex is still working. Stop or finish its active turns before switching runs.');
+  await stopSessions(sessions);
+  ctx.codexLease?.close();
+  ctx.codexLease = null;
+}
+
+export async function stopSessions(sessions) {
   let timer;
   try {
-    const exits = sessions.map(w => new Promise(resolve => {
+    const exits = sessions.filter(w => w?.active).map(w => new Promise(resolve => {
       w.once('exit', resolve);
       w.kill();
     }));
     await Promise.race([
       Promise.all(exits),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Codex has not exited. Retry after its processes close.')), 5000);
+        timer = setTimeout(() => reject(new Error('A session process has not exited. Retry after it closes.')), 5000);
       }),
     ]);
   } finally { clearTimeout(timer); }
-  ctx.codexLease?.close();
-  ctx.codexLease = null;
 }
 
 // a session host that outlived the previous skylla: its meta file, if the host pid is alive

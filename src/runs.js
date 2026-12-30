@@ -3,12 +3,13 @@
 // whichever run happened to be started last.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { readManifest } from './manifest.js';
 import { getProvider } from './providers/index.js';
 import { formatSpend } from './util/spend.js';
 
-// run ids are start timestamps, e.g. 2026-11-25T00-26-33
-export const newRunId = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+// The timestamp remains useful in the UI. New windows can open in the same second.
+export const newRunId = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '-' + randomUUID().slice(0, 8);
 
 const clean = s => String(s).replace(/[*#>`_]/g, '').replace(/\s+/g, ' ').trim();
 const firstLine = text => (String(text).split('\n').map(clean).find(l => l.length > 3) ?? '').slice(0, 140);

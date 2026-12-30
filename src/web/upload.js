@@ -1,9 +1,11 @@
 import { api } from './api.js';
 import { input } from './dom.js';
 import { panels } from './panel.js';
+import { lastState } from './render.js';
 
 // --- file/image upload: drop on a panel to target that worker, paste into the input ---
 function uploadFile(f, target) {
+  if (!lastState?.controls.upload) return;
   fetch(api(`/upload?name=${encodeURIComponent(f.name || 'pasted.png')}&target=${encodeURIComponent(target === 'orch' ? '' : (target || ''))}`),
     { method: 'POST', body: f });
 }

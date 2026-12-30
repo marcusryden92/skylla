@@ -62,6 +62,7 @@ export function snapshot(state) {
       mode: !!adapter.capabilities?.mode,
       restart: !!adapter.capabilities?.attach,
       shell: provider === 'claude',
+      upload: provider === 'claude' && !state.launcher,
       coldResume: !!adapter.capabilities?.coldResume,
     },
     catalog: provider === 'openai' ? models.map(({ id, label, efforts, isDefault }) => ({ id, label, efforts, isDefault }))

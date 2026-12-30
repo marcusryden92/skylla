@@ -19,6 +19,8 @@ export function resolveClaudeCommand() {
   for (const hit of hits) {
     if (/\.exe$/i.test(hit) && existsSync(hit)) return { cmd: hit, pre: [] };
     const dir = dirname(hit);
+    const nativeNpm = join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+    if (existsSync(nativeNpm)) return { cmd: nativeNpm, pre: [] };
     for (const rel of [
       'global/5/node_modules/@anthropic-ai/claude-code/cli.js', // pnpm layout
       'node_modules/@anthropic-ai/claude-code/cli.js',          // npm global layout

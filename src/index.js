@@ -11,7 +11,7 @@ import { parseBudget } from './util/budget.js';
 import { state, ctx, initContext, prepareRunDir, rerender } from './app/context.js';
 import { startMonitors } from './app/monitors.js';
 import { startOrchestrator } from './app/orch.js';
-import { closeCodexRun, resumeRun, validateCodexLaunch } from './app/launch.js';
+import { closeCodexRun, resumeRun, stopSessions, validateCodexLaunch } from './app/launch.js';
 import { handleUserInput } from './app/commands.js';
 import { claimCodexRun } from './providers/openai/owner.js';
 
@@ -90,10 +90,14 @@ if (cli.useTui) {
   const view = () => React.createElement(App, { state, onSubmit: handleUserInput });
   const app = render(view());
   ctx.rerender = () => app.rerender(view());
-  if (provider === 'openai') app.waitUntilExit().then(async () => {
+  app.waitUntilExit().then(async () => {
     ctx.rerender = () => {};
-    try { await closeCodexRun({ cancel: true }); }
-    catch (e) { console.error('skylla: ' + e.message); process.exitCode = 1; }
+    if (provider === 'openai') await closeCodexRun({ cancel: true });
+    else if (cli.directMode) await stopSessions([state.orchestrator, ...state.workers]);
+    process.exit(0);
+  }).catch(e => {
+    console.error('skylla: ' + e.message);
+    process.exit(1);
   });
 } else {
   const { startDashboard } = await import('./app/dashboard.js');

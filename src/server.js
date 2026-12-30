@@ -205,6 +205,11 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       const out = fn?.(u.searchParams.get('name') ?? '') ?? { ok: false, text: 'unavailable' };
       sendJson(res, out);
     } else if (u.pathname === '/upload' && req.method === 'POST') {
+      if (state.provider === 'openai') {
+        req.resume();
+        res.writeHead(409).end('Codex uses workspace text tools. Dashboard attachments are unavailable.');
+        return;
+      }
       const name = (u.searchParams.get('name') || 'upload.bin').replace(/[^\w.\- ()]/g, '_').slice(0, 120);
       const target = u.searchParams.get('target') || '';
       const chunks = [];

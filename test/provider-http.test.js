@@ -101,4 +101,14 @@ test('HTTP provider selection validates input, carries provider ownership and sc
   await until(() => state.orchestrator.ready, 'saved Codex provider');
   assert.equal(state.orchestrator.provider, 'openai');
   assert.equal(state.permMode, 'manual');
+  assert.equal((await post('/upload?name=test.txt', 'text')).status, 409);
+
+  const savedManifest = readFileSync(join(state.runDir, 'manifest.json'), 'utf8');
+  process.env.SKYLLA_DISABLE_OPENAI = '1';
+  t.after(() => { delete process.env.SKYLLA_DISABLE_OPENAI; });
+  assert.match((await post('/start', { dir: project(), provider: 'openai' })).json().text, /paused/);
+  assert.match((await get('/catalog?provider=openai')).json().text, /paused/);
+  assert.equal(readFileSync(join(state.runDir, 'manifest.json'), 'utf8'), savedManifest);
+  assert.equal((await post('/open', { dir: project(), mode: 'current', provider: 'claude' })).json().ok, true);
+  await until(() => state.orchestrator.ready, 'Claude still starts with Codex paused');
 });

@@ -1,125 +1,101 @@
-# skylla
+# Skylla
 
-Multi-agent orchestrator dashboard for Claude Code. One orchestrator session
-plans and delegates; workers run as visible, budget-capped panels in a tiling
-desktop window. Spend exactly what the task requires — no more, no less.
+Skylla runs a visible orchestrator and workers with either Claude Code or OpenAI Codex. The orchestrator proposes work, you approve the plan, and each worker gets its own panel. Git worktrees isolate parallel edits. Each run uses one provider.
 
-## Install
+## Install on Windows
 
-Clone anywhere, then double-click `install.cmd`. It installs node (winget) if
-missing, project deps, the Claude Code CLI if missing, adds the folder to your
-user PATH, and creates `Skylla.lnk`. Log in once with `claude` before first use.
+Clone the repository and run `install.cmd`. Choose Claude Code, OpenAI Codex, or both. You can also pass `claude`, `openai`, or `both` as an argument. Setup installs the selected CLI if missing, installs Skylla's dependencies, adds the checkout to your user PATH, and creates `Skylla.lnk`. Use Node 22 or later. Install Git for Windows to use worktrees.
 
-## Starting
+If you move the checkout, rerun setup to update PATH and the shortcut. To recreate only `Skylla.lnk`, run `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -ShortcutOnly`.
 
-| command | what it does |
-|---|---|
-| `skylla "task"` | desktop app (Electron), orchestrator starts on the task |
-| `skylla` | desktop app, orchestrator greets and waits |
-| `skylla --tui "task"` | terminal UI instead of the desktop window |
-| `skylla resume [runId]` | resume a run (workers reattach idle, orchestrator re-syncs) |
-| `skylla runs` | list this project's runs (terminal only) |
-| `Skylla.lnk` / `Skylla.vbs` | desktop app, no console window |
+Open a new terminal and sign in to the provider you chose.
 
-Run from your project directory — sessions, runs, and layout are per-project.
-
-### Flags
-
-| flag | default | meaning |
+| Provider | Sign in | Check installation |
 |---|---|---|
-| `--orch-model <m>` | `auto` | orchestrator model: `haiku\|sonnet\|opus\|fable`, or `auto` = sonnet→opus→fable escalation ladder |
-| `--budget <eq>` | 10 | global spend cap (API-equivalent $); spawns are code-blocked beyond it. `unlimited` for no cap; change mid-run with `/budget 30`, `/budget +10`, `/budget unlimited` |
-| `--recycle-at <pct>` | 50 | context % that triggers handoff-recycling at the next task boundary |
-| `--host <addr>` | 127.0.0.1 | bind beyond localhost for remote access; URL gets a required auth token |
-| `--auto-approve` | off | skip the spend gate (plans auto-approved) |
-| `--tui` | off | terminal UI (Ink) instead of Electron |
-| `-C <dir>` | cwd | run in another directory |
-| `--mode <m>` | ask | permission mode for all sessions: `ask` (edits auto, shell asks), `auto`, `bypass`, `manual`; switch live with the titlebar dropdown or `/mode <m>` |
+| Claude Code | Run `claude` and follow its sign-in flow | `claude --version` |
+| OpenAI Codex | Run `codex login` and sign in with ChatGPT | `codex --version` and `codex login status` |
 
-## The input box
+Skylla uses the CLI on PATH. The supported Codex app-server behavior was verified with Codex CLI 0.180.0. If Codex reports an incompatible or managed tool policy, follow the error before launching a run. See the [Claude Code setup guide](https://code.claude.com/docs/en/setup) and [Codex CLI setup](https://developers.openai.com/codex/cli/).
 
-Messages go to the orchestrator by default. Prefix `@name` or
-`@<session-id-prefix>` to target a worker (autocomplete with arrow keys).
+## Start or resume
 
-### Slash commands (all @-routable, desktop and TUI)
+Run Skylla from your project directory, or pass `-C <dir>`.
 
-| command | effect |
+```powershell
+skylla
+skylla "Review this project"
+skylla --provider openai --tui "Review this project"
+skylla runs
+skylla resume <runId>
+```
+
+`skylla` and `Skylla.lnk` open the dashboard launcher. Pick a provider there for each new run. A CLI task without `--provider` starts Claude Code. `skylla resume` uses the most recently active run and its saved provider. A conflicting provider override is rejected.
+
+| Flag | Behavior |
 |---|---|
-| `/model <m>` | switch that session's model, keeping the conversation (also the model button under the input box) |
-| `/effort <level>` | low · medium · high · xhigh · max; reopens the same session, conversation kept |
-| `/clear` | start an empty session in this panel, retaining costs and model. Clearing the orchestrator resets plan approval and leaves workers running. |
-| `/compact [focus]` | summarize in the current session. Claude accepts optional focus instructions. If busy, compaction waits for the turn to finish. |
-| `/handoff [m]` | write a handoff file and continue in a fresh session, optionally on another model. Aliases include `/recycle` and `/pipe`. |
-| `/stop` (`/esc`) | interrupt the current turn; session stays alive |
-| `/kill` | kill + retire a worker (panel removed, cost kept) |
-| `/status` | print model, gen, ctx %, cost, session id (free, local) |
-| `/approve` / `/reject [reason]` | answer the pending @@PLAN |
+| `--provider claude\|openai` | Select the provider for a new CLI run |
+| `--orch-model <model>` | Claude accepts `haiku`, `sonnet`, `opus`, `fable`, or `auto`. Codex accepts an exact model ID or `auto` for the account default |
+| `--effort <level>` | Set the orchestrator's initial reasoning effort. The launcher shows levels available for the selected model |
+| `--budget <eq>` | Set the run budget in API-equivalent dollars, default 10. Use `unlimited` to remove it explicitly |
+| `--mode <mode>` | Use `ask` or `manual` with either provider. Claude also supports `auto` and `bypass` |
+| `--recycle-at <percent>` | Context threshold for an automatic handoff, default 50% |
+| `--direct` | Run Claude as a direct child in place of its host. Codex always runs as a direct child |
+| `--tui` | Run the terminal interface |
+| `--auto-approve` | Approve plans automatically. Without this flag, approve each new or materially changed plan |
 
-Unknown slash commands pass through to the Claude session itself.
+Codex model options come from your signed-in account. Open the dashboard's Model control to see available IDs and reasoning levels. A finite Codex budget requires a model with verified rates.
 
-## Spend control
+## Controls
 
-- **Spend gate**: the orchestrator must emit `@@PLAN` (summary, workers,
-  estimate) before its first spawn; all spawns are code-blocked until you
-  Approve. New/changed plans re-gate. Trivial tasks need no plan.
-- **Hard caps**: max 18 workers, global `--budget`, per-worker budget — all
-  enforced in code, never trusted to the model.
-- **Governor**: real Max-plan meters (session ≥85 % → spawns downgraded a
-  tier; fable weekly ≥90 % → fable requests become opus). Your own commands
-  are warned, never overridden.
-- **Meters**: per-panel cost, burn rate, context %; status bar shows run/week
-  eq (API-equivalent $) and your real plan percentages from Anthropic.
-- **Receipts**: `@@DONE` writes `report.md` (duration, totals, per-worker table).
+Type a message to the orchestrator, or prefix it with `@name` or `@<session-id-prefix>` to target a worker.
 
-## Desktop app features
+| Command | Behavior |
+|---|---|
+| `/approve`, `/reject [reason]` | Respond to the orchestrator's plan |
+| `/allow`, `/deny`, `/answer <text>` | Respond to an edit approval or question |
+| `/clear` | Start an empty session and retain known spend. Clearing the orchestrator resets plan approval |
+| `/compact [focus]` | Summarize in the same session when the current turn finishes. Claude accepts optional focus instructions |
+| `/handoff [model]` | Save a summary and continue in a fresh session. Also available as `/recycle` or `/pipe` |
+| `/model <model>` | Change model while keeping a Claude conversation, or switch Codex through a fresh handoff |
+| `/effort <level>` | Reopen the current Claude conversation at that effort, or apply it to the next Codex turn |
+| `/stop` or `/esc` | Interrupt the current turn |
+| `/kill` | Retire a worker and retain its usage in the run totals |
+| `/status` | Show the selected session's model, generation, context, usage and ID |
 
-- Tiling layout (VS Code style): drag a panel onto another's half to split,
-  drag gutters to resize, double-click header or ⛶ to maximize (Esc restores).
-  Orchestrator is the heaviest tile. Layout persists per project.
-- Panel buttons: `id` copy session id · `tx` full transcript viewer ·
-  `Δ` branch diff with **Merge / Discard** (worktree workers) · `■` interrupt ·
-  `⛶` maximize · `✕` kill.
-- **Shell** button: shared console tile with every Bash command + output,
-  color-tagged by session.
-- **Procs** button: every related process on the machine — skylla windows,
-  session hosts, claude sessions, dashboard windows, tunnels — with the stale
-  ones flagged and killable (singly or all at once).
-- The input box docks to the bottom of the orchestrator tile (or the
-  maximized one); narrow tiles shed header detail — hover a cramped header
-  for the full info line.
-- **Open Folder**: native picker → choose model → New Window / This Window /
-  Resume Last Run.
-- Uploads: drop files on a panel, paste screenshots, or use the paperclip
-  (`@target` respected). Saved under the run dir; path handed to the session.
-- Toasts when unfocused: run done, plan awaiting approval, near budget,
-  worker error/stall.
-- Orchestrator model dropdown in the title bar (handoff-swap mid-run).
-- Right-click: cut/copy/paste; text selection pauses panel re-rendering.
+The dashboard adds resizeable and maximizable tiles, a transcript viewer, Git diff review with Merge and Discard, a process list and notifications. The TUI shares task routing, plan approval, questions, budgets and recovery. Use the dashboard for the visual Git and transcript views.
 
-## Remote
+| Capability | Claude Code | OpenAI Codex |
+|---|---|---|
+| Permissions | Claude controls, with worker Git guards. Mode can change during a run | Choose ask or manual at launch. Isolated tools list, read and edit workspace text or ask a question. Shell and native delegation are unavailable |
+| Attachments and shell tile | Available in the dashboard | Unavailable. Place text files in the assigned workspace for Codex to read |
+| Models | Aliases and automatic escalation ladder | Discovered IDs, manual model choice, and handoff for model changes |
+| Restart | Hosted sessions can reattach, including via dashboard Restart | Close the run and resume it. Skylla opens fresh isolated threads and restores bounded local context |
+| Unrecognized slash commands | Passed to Claude Code | Handled locally as unsupported |
 
-`skylla "task" --host 0.0.0.0` (or a Tailscale IP) and open the printed
-token URL from any device. Plain HTTP — use a trusted network or Tailscale.
+## Budgets and usage
 
-## How it works
+Skylla gates new workers on plan approval and caps the concurrent worker count at 18. The per-worker budget is half the run budget. Claude's cap gates new spawns and warns at worker turn boundaries. The Claude Max governor advises on model choice and leaves the decision to you and the orchestrator.
 
-Workers are persistent `claude -p --input-format stream-json` child processes.
-The orchestrator emits directives (`@@PLAN`, `@@SPAWN`, `@@SEND`, `@@KILL`,
-`@@DONE`, `@@ESCALATE`) that skylla parses and enforces. Context is managed by
-handoff files (written at task boundaries, piped into fresh sessions) rather
-than blind compaction. Parallel repo edits use git worktrees
-(`@@SPAWN {"worktree":true}` → branch `skylla/<name>`), merged from the diff
-viewer or by the orchestrator. Destructive git commands are denied to workers
-via mechanical settings guards. A watchdog flags sessions silent for 4+ min.
+Codex checks the run cap and worker cap before every new turn, including compaction and automatic prompts. Work already in flight can overshoot an estimate. Missing telemetry preserves known partial spend and pauses new turns under a finite cap. Use `/budget unlimited` if you explicitly want to continue with incomplete metering.
 
-Run data: `<project>/.skylla/runs/<timestamp>/` (manifest, orch.log, handoffs,
-uploads, report.md). Layout: `<project>/.skylla/layout.json`. Weekly eq tally:
-`~/.skylla-usage.json`.
+The run, weekly tally and report show API-equivalent dollars. Codex amounts are estimates from token counts and dated Standard API rates. ChatGPT quota windows track subscription usage independently. See the [metering assumptions](notes/plans/openai%20integration/2.2-usage.md#accounting-behavior).
 
-## Terminal UI parity
+`@@DONE` writes `report.md` in the run directory. Change the cap with `/budget 30`, `/budget +10`, or `/budget unlimited`.
 
-The TUI (`--tui`) shares the whole engine — spend gate, governor, caps,
-recycling, worktrees, guards, watchdog, resume, and every slash command work
-identically (approve plans with `/approve`). Desktop-only: the tiling/drag
-layout, diff & transcript viewers, shell tile, uploads, toasts, autocomplete,
-and the plan-usage display.
+## Recovery and troubleshooting
+
+- **CLI unavailable**. Open a new terminal after installing the CLI and check its version. The launcher reports which provider needs setup. For an explicit local override, point `SKYLLA_CODEX_CLI` or `SKYLLA_CLAUDE_CLI` at the installed CLI executable.
+- **Codex model unavailable**. Refresh the launcher catalog with the desired provider selected, then choose a model available to that ChatGPT account.
+- **Codex run still owned**. Close the other window or wait for its child processes to exit. If a prior PID is still present, inspect it before attempting recovery.
+- **Interrupted Codex turn**. On resume, the first new message receives the saved completed exchanges. Workers reopen idle. Review any partial workspace changes before asking them to continue. Clearing a session starts a new history boundary.
+- **Remote dashboard**. `skylla "task" --host 0.0.0.0` binds to the network. The dashboard URL contains an auth token. Use a trusted network or protected tunnel.
+
+Run data lives under `<project>/.skylla/runs/`. It includes manifests, reports, handoffs, and local Codex recovery journals. Keep this directory private. Layouts live in `<project>/.skylla/layout.json` and weekly estimates in `~/.skylla-usage.json`.
+
+## Rollback
+
+Set `SKYLLA_DISABLE_OPENAI=1` before starting Skylla to pause new Codex runs while keeping existing data readable. To downgrade, close the current instances and back up your project's entire `.skylla` directory and any worktree changes. Use a separate checkout with a separate run directory for an older build. Older versions can reject or misread manifests that contain a provider field. Reopen Codex histories with a build that supports the saved provider.
+
+## Contributing
+
+Register a provider in `src/providers/index.js` with its session factory, model and mode capabilities, and history reader. Keep native transport and account data inside the adapter. Emit common session events for the shared orchestration engine. Use `test/providers.test.js` as the contract example and add a deterministic fake for the adapter's protocol. Run `npm.cmd test` on Windows. The [release verification notes](notes/plans/openai%20integration/3.2-release.md) record live and interactive checks separately.
