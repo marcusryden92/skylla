@@ -4,9 +4,9 @@
 
 ## Current
 
-- **Completed** — 3.0 · Run the full orchestration loop.
-- **Next** — [3.1 · Expose controls in both interfaces](3.1-interfaces.md). Publish the sanitized provider catalog and pass selections through the dashboard and Electron.
-- **Watch for** — Codex model changes use handoff and permission mode is chosen at startup. Display the exact model ID, tool restrictions and cold resume behavior. Live provider turns and interactive UI testing remain outstanding.
+- **Completed** — 3.1 · Expose controls in both interfaces.
+- **Next** — [3.2 · Verify and document both providers](3.2-release.md). Update setup and record actual results in the verification matrix.
+- **Watch for** — Electron has passed the synthetic provider UI smoke test. Live Claude and Codex turns and the interactive TUI matrix still need verification.
 
 ## History
 
@@ -99,6 +99,15 @@
 - **Verification** — `node --test test/orchestration.test.js`, `node test/codex-policy-probe.js`, and `npm.cmd test` passed. The full suite includes 48 offline tests and two smoke tests. Both fake providers complete the same worktree scenario. The real CLI probe uses a loopback model fixture.
 - **Risks or blockers** — Dashboard controls still require provider-aware options. Live model turns and interactive TUI remain for release verification.
 - **Next** — [3.1 · Expose controls in both interfaces](3.1-interfaces.md). Add launcher and folder provider selection backed by sanitized catalogs.
+
+### 3.1 · Expose controls in both interfaces · 2026-12-30
+
+- **Base and commit** — `532ed85` → `Add provider selection and capability-aware controls to Skylla`
+- **Changes** — Added provider selection and scoped preferences, tokened model discovery, capability-aware controls, and provider-aware folder launch, resume and tab behavior. The TUI displays the selected provider, plan and approval prompts, and Codex quota.
+- **Decisions** — A saved run supplies its provider, model and mode. Launcher preferences apply to new runs. Claude trust prompts run only for Claude. Codex exposes handoff model changes, an immutable live permission mode, and cold recovery.
+- **Verification** — `npm.cmd test` passed 49 offline tests and two smoke tests. [Electron smoke](../../../test/provider-ui.cjs) passed with Electron 45.5.0 and synthetic Codex. The HTTP test exercised startup validation, preference storage, new-window arguments and provider-preserving resume.
+- **Risks or blockers** — The interactive TUI and live provider release matrix are still open. No account-backed prompt was used in this step.
+- **Next** — [3.2 · Verify and document both providers](3.2-release.md). Add installer options and document verified setup, recovery and rollback paths.
 
 ## Entry template
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Box, Text, useStdout, useStdin, useInput } from 'ink';
 import { multiplier, resolvePricing } from './pricing.js';
 import { formatSpend, runSessions, spendStatus } from './util/spend.js';
+import { askQuestions, summarizeInput } from './util/stream.js';
 
 const h = React.createElement;
 
@@ -127,6 +128,14 @@ export function App({ state, onSubmit }) {
   const week = formatSpend({ cost: state.weekUsd, incomplete: state.weekIncomplete });
   const totalBurn = workers.reduce((s, w) => s + w.burnPerMin, 0) + (state.orchestrator?.burnPerMin ?? 0);
   const running = workers.filter(w => w.status === 'running').length;
+  const waiting = [state.orchestrator, ...workers].find(w => w?.permRequests?.length);
+  const req = waiting?.permRequests[0];
+  const prompt = req?.tool === 'AskUserQuestion'
+    ? `@${waiting.name} /answer · ${askQuestions(req.input).map(q => q.question).join(' / ')}`
+    : req ? `@${waiting.name} /allow or /deny · ${req.detail ?? summarizeInput(req.input, waiting.cwd, 160)}`
+      : state.pendingPlan && !state.planApproved ? `/approve or /reject · ${state.pendingPlan.summary}` : null;
+  const quotas = state.provider === 'openai'
+    ? (state.planUsage?.windows ?? []).map(w => `${w.minutes ?? '?'}m ${w.percent}%`).join(' / ') || 'unavailable' : null;
 
   return h(Box, { flexDirection: 'column', height: rows + 3 },
     h(OrchestratorPanel, { orchestrator: state.orchestrator, height: orchH, width: stdout?.columns ?? 120 }),
@@ -140,11 +149,13 @@ export function App({ state, onSubmit }) {
     ),
     h(Box, { paddingLeft: 1 },
       h(Text, { bold: true, inverse: true },
-        ` SKYLLA  run ${formatSpend(spend, state.provider)}  week ${week}  burn ${totalBurn.toFixed(2)}/min  workers ${running}/${n}  cap ${Number.isFinite(state.budget) ? state.budget.toFixed(0) + 'eq' : '∞'} `,
+        ` SKYLLA · ${state.provider === 'openai' ? 'Codex' : 'Claude'}  run ${formatSpend(spend, state.provider)}  week ${week}  burn ${totalBurn.toFixed(2)}/min  workers ${running}/${n}  cap ${Number.isFinite(state.budget) ? state.budget.toFixed(0) + 'eq' : '∞'} `,
+        quotas ? ` ChatGPT quota ${quotas} ` : '',
         spend.cost > state.budget * 0.8 ? ' !! NEAR BUDGET !! ' : '',
         state.done ? ' DONE ' : ''
       )
     ),
+    prompt && h(Text, { color: 'yellow', wrap: 'truncate' }, prompt),
     isRawModeSupported
       ? h(InputBar, { onSubmit: onSubmit ?? (() => {}) })
       : h(Text, { dimColor: true }, ' (no interactive input: not a TTY)')

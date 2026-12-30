@@ -21,6 +21,8 @@ export function initContext(cli, { runId, runDir, budget, startIdle, entry, prov
     permMode: cli.permMode,
     launcher: startIdle, // true = start screen shown, no sessions running
     budgetFromArgs: cli.budgetFromArgs, // --budget given: the start screen prefills it over the remembered value
+    launcherDefaults: { provider: cli.provider, model: cli.orchModelFromArgs ? cli.orchModel : null,
+      effort: cli.effort ?? null, mode: cli.permModeFromArgs ? cli.permMode : null },
     orchestrator: null,
     workers: [],
     retired: [],   // killed workers: panel removed, cost + manifest record kept

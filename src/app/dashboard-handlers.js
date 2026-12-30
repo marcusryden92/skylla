@@ -1,15 +1,16 @@
 // What the dashboard's HTTP endpoints do: the on* callbacks handed to server.js.
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
-import { isTrusted, trustDir } from '../trust.js';
+import { isTrusted, trustDir, normDir } from '../trust.js';
 import { listRuns } from '../runs.js';
 import { listInstances } from '../util/instances.js';
 import { scanProcesses, buildProcReport, killTree } from '../util/procs.js';
 import { branchDiff, mergeBranch, discardBranch, gitGraph } from '../util/git.js';
 import { state, ctx, layoutFile, saveManifest, sessionByName, sysToOrch } from './context.js';
 import { handleUserInput } from './commands.js';
-import { closeCodexRun, startFromLauncher } from './launch.js';
+import { closeCodexRun, findSavedRun, startFromLauncher, validateWindowLaunch } from './launch.js';
+import { getProvider } from '../providers/index.js';
 
 // another skylla process, detached from this one (new window, /restart replacement)
 export function spawnSelf(args, opts = {}) {
@@ -23,6 +24,20 @@ const processIdentity = row => row?.Started ? JSON.stringify([row.Started, row.N
 export const handlers = {
   onInput: handleUserInput,
   onStart: opts => startFromLauncher(opts),
+  onCatalog: async ({ provider, dir }) => {
+    const adapter = getProvider(provider);
+    const cwd = normDir(dir || state.cwd);
+    if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('Choose an existing folder.');
+    const available = adapter.available();
+    const models = adapter.discover && available ? await adapter.discover(cwd)
+      : Object.keys(adapter.models ?? {}).map(id => ({ id, label: id, efforts: adapter.efforts }));
+    return {
+      ok: true, provider, label: adapter.label, available, modes: adapter.modes,
+      models: models.map(({ id, label, efforts, isDefault }) => ({
+        id, label, efforts, isDefault: !!isDefault, priced: !adapter.modelBudgetError?.(id, 1),
+      })),
+    };
+  },
   onInstances: listInstances,
   // Procs dialog: census of related processes (windows, hosts, claudes)
   onProcs: cb => scanProcesses(procs => {
@@ -65,14 +80,24 @@ export const handlers = {
     return { ok: true };
   },
   // "open folder": new window = fresh skylla instance; current = repoint this one
-  onOpenFolder: ({ dir, model, mode, runId }) => {
-    if (mode === 'current') return startFromLauncher({ dir, model, action: 'new' });
-    if (mode === 'resume' && existsSync(join(resolve(dir), '.skylla', 'runs'))) {
-      // resume a run (specific or latest) in a new window via the CLI resume path
-      spawnSelf(['-C', dir, '--mode', state.permMode, 'resume', ...(runId ? [runId] : [])]);
-      return;
+  onOpenFolder: async ({ dir, model, mode, runId, provider, effort, permMode, budget }) => {
+    if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new Error('Choose an existing folder.');
+    if (mode === 'current') return startFromLauncher({ dir, model, provider, effort, mode: permMode, budget });
+    const args = ['-C', dir];
+    const saved = mode === 'resume' ? findSavedRun(dir, runId) : null;
+    if (saved && provider && provider !== saved.manifest.provider) throw new Error('Resume uses the saved provider.');
+    const selected = saved?.manifest.provider ?? provider ?? state.provider;
+    await validateWindowLaunch({ dir, provider: selected, model, effort, mode: permMode, budget, saved });
+    args.push('--provider', selected);
+    if (saved) args.push('resume', saved.id);
+    else {
+      if (permMode) args.push('--mode', permMode);
+      if (model) args.push('--orch-model', model);
+      if (effort) args.push('--effort', effort);
+      if (budget != null) args.push('--budget', Number.isFinite(budget) ? String(budget) : 'unlimited');
     }
-    spawnSelf(['-C', dir, '--mode', state.permMode, '--orch-model', model ?? ctx.orchModel]);
+    spawnSelf(args);
+    return { ok: true };
   },
   onRemote: () => ctx.requestRemote(),
   onLines: name => {

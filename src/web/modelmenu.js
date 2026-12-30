@@ -3,15 +3,14 @@ import { api } from './api.js';
 import { input } from './dom.js';
 import { lastState } from './render.js';
 import { targets } from './input.js';
-import { CHAT_PLACEHOLDER, launcherModel, setLauncherModel, launcherEffort, setLauncherEffort } from './launcher.js';
+import { CHAT_PLACEHOLDER, launcherModel, launcherModels, launcherEfforts, launcherProvider,
+  setLauncherModel, launcherEffort, setLauncherEffort } from './launcher.js';
 
 // --- model / effort switcher (button left of the paperclip) ---
 // Acts on the @target in the input (or the orchestrator); on the start screen it
 // picks the model/effort for the new run instead.
 const modelBtn = document.getElementById('modelbtn');
 const modelMenu = document.getElementById('modelmenu');
-const MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 let freshSwitch = false;
 
 function switchTarget() {
@@ -64,17 +63,22 @@ export function updateModelBtn() {
 function renderModelMenu() {
   const launcher = !!lastState?.launcher;
   const t = switchTarget();
-  const curModel = launcher ? launcherModel : t?.label;
+  const provider = launcher ? launcherProvider : t?.provider;
+  const curModel = launcher ? launcherModel : provider === 'openai' ? t?.model : t?.label;
   const curEffort = launcher ? launcherEffort : t?.effort;
   const title = launcher ? 'New run' : (t?.name ?? '?') + ' · ' + (t?.label ?? '?');
+  const catalog = lastState?.catalog ?? [];
+  const models = launcher ? launcherModels() : t?.controls.model ? catalog.map(m => m.id) : [];
+  const efforts = launcher ? launcherEfforts() : t?.controls.effort ? catalog.find(m => m.id === curModel)?.efforts ?? [] : [];
   const opts = (list, cur, kind) => list.map(v =>
-    '<button class="mm-opt' + (v === cur ? ' cur' : '') + '" data-kind="' + kind + '" data-v="' + v + '">' + v + '</button>').join('');
+    '<button class="mm-opt' + (v === cur ? ' cur' : '') + '" data-kind="' + kind + '" data-v="' + esc(v) + '">' + esc(v) + '</button>').join('');
   modelMenu.innerHTML =
     '<div class="mm-title">' + esc(title) + '</div>'
-    + '<div class="mm-sec">Model</div><div class="mm-row">' + opts(launcher ? [...MODELS.slice(1), 'auto'] : MODELS, curModel, 'model') + '</div>'
-    + (launcher ? '' : '<label><input type="checkbox" id="mm-fresh"' + (freshSwitch ? ' checked' : '') + '> fresh session (handoff) instead of keeping the conversation</label>')
-    + '<div class="mm-sec">Effort</div><div class="mm-row">' + opts(EFFORTS, curEffort, 'effort') + '</div>'
-    + (launcher ? '' : '<div class="mm-hint">Effort reopens the same session; the conversation is kept.</div>');
+    + '<div class="mm-sec">Model</div><div class="mm-row">' + (opts(models, curModel, 'model') || 'Unavailable') + '</div>'
+    + (launcher ? '' : provider === 'openai' ? '<div class="mm-hint">Model changes open a fresh thread through handoff.</div>'
+      : '<label><input type="checkbox" id="mm-fresh"' + (freshSwitch ? ' checked' : '') + '> switch through a fresh session handoff</label>')
+    + '<div class="mm-sec">Effort</div><div class="mm-row">' + (opts(efforts, curEffort, 'effort') || 'Unavailable') + '</div>'
+    + (launcher ? '' : '<div class="mm-hint">' + (provider === 'openai' ? 'Effort applies to the next turn.' : 'Effort reopens the same conversation.') + '</div>');
   modelMenu.querySelector('#mm-fresh')?.addEventListener('change', e => { freshSwitch = e.target.checked; });
   for (const b of modelMenu.querySelectorAll('.mm-opt')) b.addEventListener('click', () => pickModelOpt(b.dataset.kind, b.dataset.v));
 }

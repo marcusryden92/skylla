@@ -10,6 +10,7 @@ import { remoteBtn, qrBtn } from './modals.js';
 import { renderPlan } from './planbar.js';
 import { notifyTransitions } from './notify.js';
 import { updateModelBtn } from './modelmenu.js';
+import { fillSelect, modeLabels } from './providers.js';
 
 export let lastState = null;
 
@@ -97,17 +98,30 @@ export function render(s) {
   document.getElementById('flag-budget').style.display = s.budget != null && totalCost > s.budget * 0.8 ? '' : 'none';
   document.getElementById('flag-done').style.display = s.done ? '' : 'none';
   document.getElementById('cwd').textContent = s.cwd ?? '';
-  if (s.cwd && s.cwd !== trustCheckedCwd) { trustCheckedCwd = s.cwd; ensureTrust(s.cwd); }
+  if (!s.launcher && s.provider === 'claude' && s.cwd && s.cwd !== trustCheckedCwd) {
+    trustCheckedCwd = s.cwd;
+    ensureTrust(s.cwd);
+  }
   renderLauncher(s);
   updateModelBtn();
-  renderPlanUsage(s.planUsage);
+  renderPlanUsage(s.planUsage, s.provider);
   qrBtn.hidden = !s.remoteUrl;
   remoteBtn.hidden = !!s.remoteUrl;
   const modeSel = document.getElementById('perm-mode');
-  if (document.activeElement !== modeSel && s.permMode) modeSel.value = s.permMode;
+  if (document.activeElement !== modeSel)
+    fillSelect(modeSel, s.controls.modes.map(id => [id, modeLabels[id] ?? id]), s.permMode);
+  modeSel.disabled = s.launcher || !s.controls.mode;
+  modeSel.title = s.provider === 'openai' ? 'Choose the Codex permission mode when starting the run.' : 'Permission mode for all sessions.';
   modeSel.classList.toggle('danger', s.permMode === 'bypassPermissions');
   const sel = document.getElementById('orch-model');
-  if (document.activeElement !== sel && s.orchestrator?.label && sel.querySelector(`option[value="${s.orchestrator.label}"]`)) {
-    sel.value = s.orchestrator.label;
-  }
+  if (document.activeElement !== sel)
+    fillSelect(sel, s.catalog.map(({ id, label }) => [id, label]), s.provider === 'openai' ? s.orchestrator?.model : s.orchestrator?.label);
+  sel.disabled = !s.orchestrator?.controls.model;
+  const restart = document.getElementById('restart-btn');
+  restart.disabled = s.launcher || !s.controls.restart;
+  restart.title = s.controls.coldResume ? 'Close the Codex run and choose Resume to open a fresh thread.' : 'Restart the backend and reattach hosted sessions.';
+  const shell = document.getElementById('shell-btn');
+  shell.disabled = !s.controls.shell;
+  shell.title = s.controls.shell ? 'Toggle the shared shell console tile.' : 'Codex sessions have no shell access.';
+  document.getElementById('active-provider').textContent = s.launcher ? '' : s.providers.find(p => p.id === s.provider)?.label ?? '';
 }

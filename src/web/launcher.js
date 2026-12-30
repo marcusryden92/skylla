@@ -4,6 +4,7 @@ import { api, prefGet, prefSet } from './api.js';
 import { input } from './dom.js';
 import { lastState } from './render.js';
 import { updateModelBtn } from './modelmenu.js';
+import { fetchCatalog } from './providers.js';
 
 // Workspace trust: claude ignores a folder's .claude settings (permission rules)
 // until it is trusted, and headless workers never show the trust dialog.
@@ -26,16 +27,84 @@ Claude will apply its .claude settings (permission rules, hooks, MCP servers). O
 const launcherEl = document.getElementById('launcher');
 export const CHAT_PLACEHOLDER = 'message the orchestrator — prefix @w1 or @<session-id> to target a worker · Shift+Enter for a new line';
 let launcherDir = null;
+const providerSelect = document.getElementById('l-provider');
+const providerHint = document.getElementById('l-provider-hint');
+export let launcherProvider = 'claude';
+export let launcherCatalog;
 export let launcherModel = 'sonnet';
-launcherModel = prefGet('skylla.launcherModel') || 'sonnet';
-export function setLauncherModel(m) {
+export let launcherEffort = null;
+let launcherMode = null;
+let catalogVersion = 0;
+const preference = name => 'skylla.launcher' + name + (launcherProvider === 'claude' ? '' : '.openai');
+export const launcherModels = () => ['auto', ...(launcherCatalog?.models ?? []).map(model => model.id)];
+export const launcherEfforts = () => selectedModel()?.efforts ?? [];
+
+function selectedModel() {
+  return launcherCatalog?.models.find(model => launcherModel === 'auto'
+    ? model.isDefault || (launcherProvider === 'claude' && model.id === 'sonnet') : model.id === launcherModel);
+}
+
+export function setLauncherModel(m, remember = true) {
   launcherModel = m;
-  prefSet('skylla.launcherModel', m);
+  if (remember) prefSet(preference('Model'), m);
+  if (!launcherEfforts().includes(launcherEffort)) launcherEffort = null;
+  renderEfforts();
   for (const b of document.querySelectorAll('#l-models [data-m]')) b.classList.toggle('sel', b.dataset.m === m);
   updateModelBtn();
   if (lastState?.launcher) input.placeholder = 'type your first task and press Enter to start a new run on ' + m;
 }
-for (const b of document.querySelectorAll('#l-models [data-m]')) b.addEventListener('click', () => setLauncherModel(b.dataset.m));
+
+function button(key, value, label, onClick) {
+  const b = document.createElement('button');
+  b.className = 'lbtn';
+  b.dataset[key] = value;
+  b.textContent = label;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+async function refreshCatalog(defaults = {}) {
+  const version = ++catalogVersion;
+  launcherCatalog = null;
+  launcherModel = defaults.model ?? prefGet(preference('Model')) ?? (launcherProvider === 'claude' ? 'sonnet' : 'auto');
+  launcherEffort = defaults.effort ?? prefGet(preference('Effort'));
+  launcherMode = defaults.mode ?? prefGet(preference('Mode')) ?? 'acceptEdits';
+  const models = document.getElementById('l-models');
+  const spacer = models.querySelector('.spacer');
+  for (const b of models.querySelectorAll('[data-m]')) b.remove();
+  providerHint.textContent = 'Loading provider settings…';
+  try {
+    const catalog = await fetchCatalog(launcherProvider, launcherDir);
+    if (version !== catalogVersion) return;
+    launcherCatalog = catalog;
+    for (const id of launcherModels()) {
+      const option = catalog.models.find(model => model.id === id);
+      models.insertBefore(button('m', id, id === 'auto' ? 'Auto' : option.label, () => setLauncherModel(id)), spacer);
+    }
+    let stale = '';
+    if (!launcherModels().includes(launcherModel)) {
+      stale = `Saved model ${launcherModel} is unavailable. Choose a model before starting. `;
+      launcherModel = 'auto';
+    }
+    if (!catalog.modes.includes(launcherMode)) launcherMode = 'acceptEdits';
+    providerHint.textContent = stale + (catalog.available
+      ? launcherProvider === 'openai' ? 'Uses ChatGPT sign-in. Cold resume restores saved context. Shell commands are unavailable.' : ''
+      : launcherProvider === 'openai' ? 'Install Codex CLI and run codex login.' : 'Install Claude Code and sign in.');
+  } catch (e) {
+    if (version !== catalogVersion) return;
+    providerHint.textContent = e.message;
+  }
+  for (const b of document.querySelectorAll('#l-modes [data-mode]'))
+    b.hidden = !(launcherCatalog?.modes ?? []).includes(b.dataset.mode);
+  setLauncherMode(launcherMode);
+  setLauncherModel(launcherModel, false);
+}
+
+providerSelect.addEventListener('change', () => {
+  launcherProvider = providerSelect.value;
+  prefSet('skylla.launcherProvider', launcherProvider);
+  refreshCatalog();
+});
 
 // "2026-11-25T21-23-24" (UTC) -> local "25 Nov 2026, 22:23"
 function runWhen(id) {
@@ -47,7 +116,7 @@ function runWhen(id) {
 
 // one run in a resume list: what it was about, then when/what/how much
 export function runRowHtml(r, i, cls) {
-  const model = esc(String(r.orch).replace('claude-', '').replace(/-[0-9].*$/, ''));
+  const model = esc(r.provider === 'claude' ? String(r.orch).replace('claude-', '').replace(/-[0-9].*$/, '') : r.orch);
   return '<div class="' + cls + '" data-id="' + esc(r.id) + '" title="resume this run (' + esc(r.id) + ')">'
     + '<span class="runtitle' + (r.titleFromTask ? '' : ' fallback') + '">' + esc(r.title ?? r.id) + '</span>'
     + (r.last ? '<span class="runlast">↳ ' + esc(r.last) + '</span>' : '')
@@ -55,7 +124,7 @@ export function runRowHtml(r, i, cls) {
     + (i === 0 ? '<span class="latest">most recent</span>' : '')
     + '<span>active ' + esc(r.lastActive ? ago(r.lastActive) : runWhen(r.id)) + '</span>'
     + '<span>started ' + esc(runWhen(r.id)) + '</span>'
-    + '<span>' + model + '</span>'
+    + '<span>' + esc(r.provider === 'openai' ? 'Codex' : r.provider === 'claude' ? 'Claude' : 'Unknown provider') + ' · ' + model + '</span>'
     + '<span>' + (r.replies ?? 0) + ' repl' + (r.replies === 1 ? 'y' : 'ies') + '</span>'
     + (r.workers ? '<span>' + r.workers + ' worker' + (r.workers === 1 ? '' : 's') + '</span>' : '')
     + '<span>' + esc(r.spendLabel ?? (r.cost ?? 0).toFixed(2) + 'eq') + '</span>'
@@ -70,16 +139,23 @@ async function loadLauncherRuns() {
   try { runs = await (await fetch(api('/runs?dir=' + encodeURIComponent(launcherDir)))).json(); } catch { /* offline */ }
   if (!runs.length) { list.innerHTML = '<div class="lhint">No previous runs in this folder.</div>'; return; }
   list.innerHTML = runs.map((r, i) => runRowHtml(r, i, 'lrun')).join('');
-  for (const row of list.querySelectorAll('.lrun')) row.addEventListener('click', () => launch({ action: 'resume', runId: row.dataset.id }));
+  for (const row of list.querySelectorAll('.lrun')) {
+    const run = runs.find(r => r.id === row.dataset.id);
+    row.addEventListener('click', () => launch({ action: 'resume', runId: run.id, savedProvider: run.provider }));
+  }
 }
 
-export async function launch(opts) {
+export async function launch({ savedProvider, ...opts }) {
   try {
     const b = launcherBudget();
     if (b === undefined) return alert('Budget must be a number of 0 or more, or "unlimited".');
     // new run: always send the cap; resume: only when the user changed it (else the run keeps its own)
     const budget = opts.action === 'resume' && !budgetTouched ? null : b;
-    const r = await (await fetch(api('/start'), { method: 'POST', body: JSON.stringify({ dir: launcherDir, model: launcherModel, effort: launcherEffort, mode: modeTouched ? launcherMode : null, budget, ...opts }) })).json();
+    const resume = opts.action === 'resume';
+    if ((resume ? savedProvider : launcherProvider) === 'claude' && (!launcherCatalog || launcherCatalog.available))
+      await ensureTrust(launcherDir);
+    const settings = resume ? {} : { provider: launcherProvider, model: launcherModel, effort: launcherEffort, mode: launcherMode };
+    const r = await (await fetch(api('/start'), { method: 'POST', body: JSON.stringify({ dir: launcherDir, budget, ...settings, ...opts }) })).json();
     if (!r.ok) alert(r.text ?? 'could not start');
   } catch { alert('could not reach skylla'); }
 }
@@ -90,9 +166,9 @@ if (window.skylla) {
   pickBtn.addEventListener('click', async () => {
     const dir = await window.skylla.pickFolder();
     if (!dir) return;
-    await ensureTrust(dir);
     launcherDir = dir;
     loadLauncherRuns();
+    refreshCatalog();
   });
 }
 
@@ -125,8 +201,8 @@ let launcherShown = false;
 export function renderLauncher(s) {
   launcherEl.hidden = !s.launcher;
   // titlebar controls that only make sense with a run going
-  for (const id of ['orch-model', 'shell-btn', 'resume-btn']) document.getElementById(id).style.display = s.launcher ? 'none' : '';
-  document.querySelector('#titlebar .lbl').style.display = s.launcher ? 'none' : '';
+  for (const id of ['active-provider', 'orch-model-label', 'orch-model', 'perm-mode-label', 'perm-mode', 'shell-btn', 'resume-btn'])
+    document.getElementById(id).style.display = s.launcher ? 'none' : '';
   if (s.launcher && !launcherShown) {
     launcherDir = launcherDir ?? s.cwd;
     const saved = prefGet('skylla.launcherBudget');
@@ -134,9 +210,11 @@ export function renderLauncher(s) {
     budgetInput.value = s.budgetFromArgs ? cur : (saved || cur);
     budgetTouched = false;
     updateBudgetHint();
-    setLauncherModel(launcherModel);
-    setLauncherMode(s.permMode ?? 'acceptEdits');
-    modeTouched = false;
+    const defaults = s.launcherDefaults ?? {};
+    launcherProvider = defaults.provider ?? prefGet('skylla.launcherProvider') ?? 'claude';
+    if (!['claude', 'openai'].includes(launcherProvider)) launcherProvider = 'claude';
+    providerSelect.value = launcherProvider;
+    refreshCatalog(defaults);
     loadLauncherRuns();
   }
   if (!s.launcher && launcherShown) {
@@ -146,21 +224,22 @@ export function renderLauncher(s) {
   launcherShown = s.launcher;
 }
 
-export let launcherEffort = null;
-launcherEffort = prefGet('skylla.launcherEffort') || null;
-
 // start-card Effort / Mode rows (effort shared with the input-corner switcher)
 export function setLauncherEffort(v) {
   launcherEffort = v;
-  prefSet('skylla.launcherEffort', v || null);
+  prefSet(preference('Effort'), v || null);
   for (const b of document.querySelectorAll('#l-efforts [data-e]')) b.classList.toggle('sel', b.dataset.e === v);
 }
-for (const b of document.querySelectorAll('#l-efforts [data-e]'))
-  b.addEventListener('click', () => { setLauncherEffort(launcherEffort === b.dataset.e ? null : b.dataset.e); updateModelBtn(); });
-setLauncherEffort(launcherEffort); // initial highlight from saved prefs
+function renderEfforts() {
+  const row = document.getElementById('l-efforts');
+  for (const b of row.querySelectorAll('[data-e]')) b.remove();
+  for (const effort of launcherEfforts()) {
+    const b = button('e', effort, effort, () => { setLauncherEffort(launcherEffort === effort ? null : effort); updateModelBtn(); });
+    b.classList.toggle('sel', launcherEffort === effort);
+    row.append(b);
+  }
+}
 
-let launcherMode = null;
-let modeTouched = false; // untouched -> /start sends no mode and a resume keeps its saved one
 function setLauncherMode(v) {
   launcherMode = v;
   for (const b of document.querySelectorAll('#l-modes [data-mode]')) b.classList.toggle('sel', b.dataset.mode === v);
@@ -171,5 +250,5 @@ for (const b of document.querySelectorAll('#l-modes [data-mode]'))
     if (v === 'bypassPermissions' && launcherMode !== v
       && !confirm('Bypass mode: every session runs any tool without asking (skylla\'s git guards still apply). Continue?')) return;
     setLauncherMode(v);
-    modeTouched = true;
+    prefSet(preference('Mode'), v);
   });

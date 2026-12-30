@@ -11,7 +11,30 @@ import { readBody, sendJson } from './util/http.js';
 
 const requireCjs = createRequire(import.meta.url);
 
-export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onGitTree, onLines, onInstances, onQuit, onProcs, onProcKill, host = '127.0.0.1', port = 0, token = null }) {
+function launchOptions(payload) {
+  const { dir, model, action, runId, task, effort, budget, provider } = payload;
+  for (const [label, value, pattern] of [
+    ['provider', provider, /^(claude|openai)$/], ['model', model, /^[a-z\d.[\]_-]{1,80}$/i],
+    ['reasoning effort', effort, /^[a-z\d_-]{1,24}$/i], ['run ID', runId, /^[\w-]{1,80}$/],
+  ]) {
+    if (value != null && (typeof value !== 'string' || !pattern.test(value)))
+      throw new Error(`Invalid ${label}.`);
+  }
+  if (dir != null && (typeof dir !== 'string' || !dir || dir.includes('\0'))) throw new Error('Invalid folder.');
+  const cap = budget == null ? null : budget === 'unlimited' ? Infinity : budget;
+  if (cap != null && cap !== Infinity && (!Number.isFinite(cap) || cap < 0))
+    throw new Error('Budget must be a non-negative number or unlimited.');
+  return { dir, model, action: action === 'resume' ? 'resume' : 'new', runId, task: typeof task === 'string' ? task : null,
+    effort, budget: cap, provider };
+}
+
+function permissionMode(mode) {
+  if (mode != null && !['manual', 'acceptEdits', 'auto', 'bypassPermissions'].includes(mode))
+    throw new Error('Invalid permission mode.');
+  return mode;
+}
+
+export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, onDiff, onMerge, onDiscard, onTranscript, onListRuns, onRemote, onTrust, isTrusted, onStart, onCatalog, onGitTree, onLines, onInstances, onQuit, onProcs, onProcKill, host = '127.0.0.1', port = 0, token = null }) {
   // the dashboard UI: index.html plus the stylesheet and ES modules it loads
   const webDir = join(dirname(fileURLToPath(import.meta.url)), 'web');
   const htmlPath = join(webDir, 'index.html');
@@ -70,12 +93,15 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
         res.writeHead(204).end();
       });
     } else if (u.pathname === '/open' && req.method === 'POST') {
-      readBody(req, res, body => {
+      readBody(req, res, async body => {
+        let out;
         try {
-          const { dir, model, mode, runId } = JSON.parse(body);
-          if (dir) onOpenFolder?.({ dir: String(dir), model: model ? String(model) : null, mode: ['current', 'resume'].includes(mode) ? mode : 'new', runId: runId ? String(runId) : null });
-        } catch { /* ignore */ }
-        res.writeHead(204).end();
+          const payload = JSON.parse(body);
+          const opts = launchOptions(payload);
+          if (!opts.dir || !['current', 'resume', 'new'].includes(payload.mode)) throw new Error('Invalid folder action.');
+          out = await onOpenFolder?.({ ...opts, mode: payload.mode, permMode: permissionMode(payload.permMode) });
+        } catch (e) { out = { ok: false, text: e.message }; }
+        sendJson(res, out ?? { ok: false, text: 'unavailable' });
       });
     } else if (u.pathname === '/layout' && req.method === 'POST') {
       readBody(req, res, body => {
@@ -155,21 +181,18 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       readBody(req, res, async body => {
         let out = { ok: false, text: 'bad request' };
         try {
-          const { dir, model, action, runId, task, effort, budget, mode } = JSON.parse(body);
-          out = await onStart?.({
-            dir: dir ? String(dir) : null,
-            model: ['haiku', 'sonnet', 'opus', 'fable', 'auto'].includes(model) ? model : null,
-            action: action === 'resume' ? 'resume' : 'new',
-            runId: runId ? String(runId) : null,
-            task: task ? String(task) : null,
-            effort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : null,
-            mode: ['manual', 'acceptEdits', 'auto', 'bypassPermissions'].includes(mode) ? mode : null,
-            budget: budget === 'unlimited' ? Infinity
-              : Number.isFinite(+budget) && +budget >= 0 && budget !== null && budget !== '' ? +budget : null,
-          }) ?? { ok: false, text: 'unavailable' };
+          const payload = JSON.parse(body);
+          out = await onStart?.({ ...launchOptions(payload), mode: permissionMode(payload.mode) })
+            ?? { ok: false, text: 'unavailable' };
         } catch (e) { out = { ok: false, text: String(e.message ?? e) }; }
         sendJson(res, out);
       });
+    } else if (u.pathname === '/catalog' && req.method === 'GET') {
+      try {
+        const provider = u.searchParams.get('provider') ?? 'claude';
+        const opts = launchOptions({ provider, dir: u.searchParams.get('dir') });
+        sendJson(res, await onCatalog?.(opts) ?? { ok: false, text: 'unavailable' });
+      } catch (e) { sendJson(res, { ok: false, text: e.message }); }
     } else if (u.pathname === '/runs') {
       const out = onListRuns?.(u.searchParams.get('dir') ?? '') ?? [];
       sendJson(res, out);
@@ -225,7 +248,12 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
     srv.listen(port, host, () => {
       const shownHost = host === '0.0.0.0' ? '127.0.0.1' : host;
       const t = token ? `/?t=${token}` : '';
-      done({ broadcast, url: `http://${shownHost}:${srv.address().port}${t}` });
+      const close = () => new Promise(resolve => {
+        clearTimeout(timer);
+        srv.close(resolve);
+        srv.closeAllConnections();
+      });
+      done({ broadcast, close, url: `http://${shownHost}:${srv.address().port}${t}` });
     });
   });
 }

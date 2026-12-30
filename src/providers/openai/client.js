@@ -55,10 +55,12 @@ export class CodexClient extends EventEmitter {
       const page = await this.request('model/list', { cursor, modelProvider: 'openai' });
       if (!Array.isArray(page?.data)) throw new Error('Invalid Codex model catalog');
       for (const m of page.data) {
-        if (m.hidden || typeof m.model !== 'string' || !m.model) continue;
+        if (m.hidden || typeof m.model !== 'string' || !/^[a-z\d.[\]_-]{1,80}$/i.test(m.model)) continue;
         models.push({
-          id: m.model, label: m.displayName || m.model, isDefault: !!m.isDefault,
-          efforts: (m.supportedReasoningEfforts ?? []).map(o => o.reasoningEffort),
+          id: m.model, label: typeof m.displayName === 'string' ? m.displayName.slice(0, 100) : m.model,
+          isDefault: !!m.isDefault,
+          efforts: (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : [])
+            .flatMap(o => typeof o?.reasoningEffort === 'string' && /^[a-z\d_-]{1,24}$/i.test(o.reasoningEffort) ? [o.reasoningEffort] : []),
         });
       }
       cursor = page.nextCursor;

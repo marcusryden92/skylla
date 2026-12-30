@@ -2,7 +2,7 @@
 import { readManifest, normalizeManifest } from '../manifest.js';
 import { getProvider } from '../providers/index.js';
 import { join } from 'node:path';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { MODEL_ALIASES } from '../orchestrator.js';
 import { normDir } from '../trust.js';
 import { listRuns, newRunId } from '../runs.js';
@@ -24,20 +24,16 @@ import { currentOrchModel, buildOrchestrator, startOrchestrator } from './orch.j
 // budget: cap for this run; on resume it only overrides the saved one when given
 export function startFromLauncher({ dir, provider, model, effort, mode, budget: pickBudget, action = 'new', runId: pickRun, task: firstTask } = {}) {
   const nextCwd = normDir(dir || state.cwd);
+  if (!statSync(nextCwd, { throwIfNoEntry: false })?.isDirectory()) return { ok: false, text: 'Choose an existing folder.' };
   let manifest = null, resumeId = null;
   if (action === 'resume') {
-    const runsDir = join(nextCwd, '.skylla', 'runs');
-    const runs = listRuns(runsDir).map(r => r.id);
-    if (pickRun && !runs.includes(pickRun)) return { ok: false, text: 'run not found in this folder' };
-    resumeId = pickRun || runs[0]; // default: most recently active
-    if (!resumeId) return { ok: false, text: 'no runs to resume in this folder' };
-    try { manifest = readManifest(join(runsDir, resumeId), { resume: true }); }
-    catch (e) { return { ok: false, text: `Cannot resume ${resumeId}: ${e.message}` }; }
+    try { ({ manifest, id: resumeId } = findSavedRun(nextCwd, pickRun)); }
+    catch (e) { return { ok: false, text: e.message }; }
   }
   if (provider && manifest && provider !== manifest.provider)
     return { ok: false, text: `This run belongs to ${manifest.provider}. Resume with its saved provider.` };
   provider ??= manifest?.provider ?? ctx.cli.provider ?? 'claude';
-  try { getProvider(provider); }
+  try { if (provider === 'claude') validateClaudeLaunch({ model, effort, mode, saved: manifest }); else getProvider(provider); }
   catch (e) { return { ok: false, text: e.message }; }
 
   const resolvedId = resumeId ?? newRunId();
@@ -79,6 +75,35 @@ export function startFromLauncher({ dir, provider, model, effort, mode, budget: 
     })();
   }
   return switchRun();
+}
+
+export function findSavedRun(cwd, pickRun) {
+  const runsDir = join(cwd, '.skylla', 'runs');
+  const runs = listRuns(runsDir).map(r => r.id);
+  if (pickRun && !runs.includes(pickRun)) throw new Error('Run not found in this folder.');
+  const id = pickRun || runs[0];
+  if (!id) throw new Error('No runs to resume in this folder.');
+  return { id, manifest: readManifest(join(runsDir, id), { resume: true }) };
+}
+
+function validateClaudeLaunch({ model, effort, mode, saved }) {
+  const adapter = getProvider('claude');
+  if (!adapter.available()) throw new Error('Install Claude Code and sign in before starting a Claude run.');
+  if (!saved && model && model !== 'auto' && !Object.hasOwn(adapter.models, model) && !Object.values(adapter.models).includes(model))
+    throw new Error(`Unavailable Claude model "${model}".`);
+  if (mode && !adapter.modes.includes(mode)) throw new Error(`Unsupported Claude permission mode "${mode}".`);
+  if (!saved && effort && !adapter.efforts.includes(effort)) throw new Error(`Unsupported Claude reasoning effort "${effort}".`);
+}
+
+export async function validateWindowLaunch({ dir, provider, model, effort, mode, budget, saved }) {
+  if (provider === 'claude') return validateClaudeLaunch({ model, effort, mode, saved });
+  if (provider !== 'openai') throw new Error(`Unknown provider: ${provider}`);
+  return validateCodexLaunch({
+    cwd: dir, model: saved?.manifest.orchestrator.model ?? model ?? 'auto',
+    effort: saved?.manifest.orchestrator.effort ?? effort, mode: saved?.manifest.permMode ?? mode ?? 'acceptEdits',
+    budget: budget ?? parseBudget(saved?.manifest.budget) ?? ctx.cli.budget,
+    recovery: !!saved,
+  });
 }
 
 export async function validateCodexLaunch({ cwd, model, effort, mode, budget, recovery }) {

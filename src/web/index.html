@@ -28,6 +28,7 @@
       <path d="M804.127 196C804.127 196 498.255 196 498.255 500.436C498.255 804.872 195 804 195 804" stroke-width="56" stroke="#F4F4F4"/>
     </svg>
     <b>SKYLLA</b>
+    <span class="lbl" id="active-provider"></span>
     <button id="open-folder" hidden>Open Folder</button>
     <button id="shell-btn" title="toggle the shared shell console tile">Shell</button>
     <button id="git-btn" title="toggle a read-only git history tile">Git</button>
@@ -36,14 +37,14 @@
     <button id="procs-btn" title="all skylla windows, session hosts and claude processes — kill the stale ones">Procs</button>
     <button id="remote-btn" title="expose this dashboard over the internet (cloudflared tunnel)">Remote</button>
     <button id="qr-btn" hidden title="scan with your phone to open the dashboard">QR</button>
-    <span class="lbl">Orch</span>
+    <span class="lbl" id="orch-model-label">Orch</span>
     <select id="orch-model">
       <option value="haiku">Haiku</option>
       <option value="sonnet">Sonnet</option>
       <option value="opus">Opus</option>
       <option value="fable">Fable</option>
     </select>
-    <span class="lbl">Mode</span>
+    <span class="lbl" id="perm-mode-label">Mode</span>
     <select id="perm-mode" title="permission mode for all sessions">
       <option value="manual">Ask all</option>
       <option value="acceptEdits">Accept edits</option>
@@ -103,21 +104,18 @@
       </div>
       <div class="lbox">
         <div class="lsec">Start a new run</div>
+        <label for="l-provider">Provider</label>
+        <select id="l-provider">
+          <option value="claude">Claude Code</option>
+          <option value="openai">OpenAI · Codex</option>
+        </select>
+        <div class="lhint" id="l-provider-hint" aria-live="polite"></div>
         <div class="lmodels" id="l-models">
-          <button class="lbtn" data-m="sonnet">Sonnet</button>
-          <button class="lbtn" data-m="opus">Opus</button>
-          <button class="lbtn" data-m="fable">Fable</button>
-          <button class="lbtn" data-m="auto" title="starts on sonnet, climbs to opus/fable only when the orchestrator escalates">Auto</button>
           <span class="spacer"></span>
           <button class="lbtn primary" id="l-start">Start</button>
         </div>
         <div class="lmodels" id="l-efforts" title="reasoning effort for the orchestrator; click again for the default">
           <span class="lrowlbl">Effort</span>
-          <button class="lbtn" data-e="low">Low</button>
-          <button class="lbtn" data-e="medium">Medium</button>
-          <button class="lbtn" data-e="high">High</button>
-          <button class="lbtn" data-e="xhigh">Xhigh</button>
-          <button class="lbtn" data-e="max">Max</button>
         </div>
         <div class="lmodels" id="l-modes" title="permission mode for every session in the run">
           <span class="lrowlbl">Mode</span>
@@ -162,6 +160,12 @@
     <div id="modal-box">
       <h3>Open Folder</h3>
       <div class="dim" id="modal-dir"></div>
+      <label>provider
+        <select id="modal-provider">
+          <option value="claude">Claude Code</option>
+          <option value="openai">OpenAI · Codex</option>
+        </select>
+      </label>
       <label>orchestrator model
         <select id="modal-model">
           <option value="auto">auto (ladder)</option>
@@ -171,6 +175,8 @@
           <option value="fable">fable</option>
         </select>
       </label>
+      <label>permission mode <select id="modal-perm-mode"></select></label>
+      <div class="dim" id="modal-provider-hint" aria-live="polite"></div>
       <div id="modal-row">
         <button id="modal-cancel">Cancel</button>
         <button id="modal-resume" title="browse this folder's runs and resume one (new window)">Browse Runs…</button>

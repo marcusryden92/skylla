@@ -6,6 +6,9 @@ import { openai } from './openai/session.js';
 import { MODEL_ALIASES, ORCHESTRATOR_PROMPT, WORKER_PROMPT } from './claude/policy.js';
 
 const providers = new Map();
+export const selectableProviders = () => ['claude', 'openai'].map(id => ({
+  id, label: getProvider(id).label,
+}));
 
 // Registration is local to the application. Never resolve module paths from user input.
 export function registerProvider(provider) {

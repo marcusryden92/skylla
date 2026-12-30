@@ -144,7 +144,9 @@ function runDirective(d) {
     if (w) killWorker(w);
   } else if (d.kind === 'PLAN') {
     if (typeof d.summary !== 'string' || !d.summary.trim()) return rejectDirective('PLAN rejected: provide a summary.');
-    const plan = { summary: d.summary, workers: Array.isArray(d.workers) ? d.workers : [], estimate_eq: d.estimate_eq };
+    const workers = Array.isArray(d.workers) ? d.workers.filter(w => w && typeof w.name === 'string' && typeof w.model === 'string')
+      .map(({ name, model, task }) => ({ name, model, task: typeof task === 'string' ? task : undefined })) : [];
+    const plan = { summary: d.summary, workers, estimate_eq: Number.isFinite(d.estimate_eq) && d.estimate_eq >= 0 ? d.estimate_eq : undefined };
     if (state.provider === 'openai' && JSON.stringify(state.pendingPlan) === JSON.stringify(plan)) return;
     state.pendingPlan = plan;
     state.planApproved = !!ctx.cli.autoApprove;

@@ -104,7 +104,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (text === 'hold' || text === 'lost child') continue;
     if (text === 'approval') {
       write({ method: 'item/tool/call', params: { threadId, turnId: active, callId: 'ask', tool: 'skylla_ask',
-        arguments: { question: 'Continue?' } }, id: 1 });
+        arguments: { question: 'Continue?' } }, id: orchestration ? 3 : 1 });
       continue;
     }
     if (text === 'broken wire') { console.log('not json'); continue; }
@@ -135,6 +135,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.threadId, threadId);
     reply({});
     complete('interrupted', [{ id: 'answer', type: 'agentMessage', phase: 'final_answer', text: '@@SPAWN {}' }]);
+  } else if (orchestration && id === 3) {
+    complete('completed', [{ type: 'agentMessage', id: 'answer', phase: 'final_answer', text: 'Question answered.' }]);
   } else if (orchestration && id === 2) {
     assert.equal(result.success, true);
     complete('completed', [{ type: 'agentMessage', id: 'answer', phase: 'final_answer', text: '===HANDOFF_DONE===' }]);

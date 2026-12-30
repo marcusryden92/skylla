@@ -13,7 +13,8 @@ export function renderPlan(s) {
   planbar.hidden = !show;
   if (!show) return;
   const p = s.pendingPlan;
-  const ws = (p.workers ?? []).map(w => `${w.name}:${w.model}`).join('  ');
+  const ws = (p.workers ?? []).filter(Boolean).map(w => `${w.name}:${w.model}`).join('  ');
   document.getElementById('plan-det').textContent = `${p.summary ?? ''}  —  ${ws}`;
-  document.getElementById('plan-est').textContent = p.estimate_eq != null ? `~${p.estimate_eq}eq` : '';
+  document.getElementById('plan-est').textContent = Number.isFinite(p.estimate_eq)
+    ? `~$${p.estimate_eq}${s.provider === 'openai' ? ' API estimate' : 'eq'}` : '';
 }

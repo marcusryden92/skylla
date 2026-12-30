@@ -34,7 +34,7 @@ export async function startDashboard() {
   // instance registry: lets each dashboard show tabs for the other skylla windows
   const dashPort = new URL(url).port;
   const startedAt = Date.now();
-  ctx.writeInstanceReg = () => registerInstance({ port: dashPort, token, cwd: state.cwd, runId: ctx.runId, startedAt });
+  ctx.writeInstanceReg = () => registerInstance({ port: dashPort, token, cwd: state.cwd, runId: ctx.runId, provider: state.provider, startedAt });
   ctx.writeInstanceReg();
   process.on('exit', unregisterInstance);
 
@@ -75,8 +75,10 @@ export async function startDashboard() {
 async function openWindow(url) {
   try {
     const electronBin = (await import('electron')).default; // path to electron.exe
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
     // NOTE: no windowsHide here - it makes the Electron window start invisible
-    spawn(electronBin, [join(dirname(ctx.entry), 'electron-main.cjs'), url], { stdio: 'ignore', detached: true }).unref();
+    spawn(electronBin, [join(dirname(ctx.entry), 'electron-main.cjs'), url], { stdio: 'ignore', detached: true, env }).unref();
   } catch {
     // electron not installed -> plain browser tab
     spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();

@@ -17,7 +17,7 @@ async function refreshTabs() {
   for (const i of list) counts[base(i.cwd)] = (counts[base(i.cwd)] ?? 0) + 1;
   tabsEl.innerHTML = list.map((i, n) => {
     const label = base(i.cwd) + (counts[base(i.cwd)] > 1 ? ':' + i.port : '');
-    return '<div class="tab' + (i.self ? ' cur' : '') + '" data-n="' + n + '" title="' + esc(String(i.cwd ?? '')) + '">'
+    return '<div class="tab' + (i.self ? ' cur' : '') + '" data-n="' + n + '" title="' + esc((i.provider === 'openai' ? 'Codex · ' : 'Claude · ') + String(i.cwd ?? '')) + '">'
       + '<span>' + esc(label) + '</span><button class="tabx" title="close this instance">✕</button></div>';
   }).join('');
   for (const x of tabsEl.querySelectorAll('.tabx')) {
@@ -32,7 +32,9 @@ async function refreshTabs() {
   }
 }
 async function closeInstance(i) {
-  if (!confirm('Close the skylla instance for ' + i.cwd + '? Its sessions keep running in their hosts and can be resumed later.')) return;
+  const behavior = i.provider === 'openai' ? 'Active Codex turns will stop. Use Resume to reopen saved context.'
+    : 'Its sessions keep running in their hosts and can be resumed later.';
+  if (!confirm('Close the skylla instance for ' + i.cwd + '? ' + behavior)) return;
   try {
     // no custom headers: stays a CORS "simple request", so no preflight is needed
     const r = await fetch('http://127.0.0.1:' + encodeURIComponent(i.port) + '/quit?t=' + encodeURIComponent(i.token), { method: 'POST' });

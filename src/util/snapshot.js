@@ -4,6 +4,7 @@ import { resolvePricing, multiplier } from '../pricing.js';
 import { askQuestions, summarizeInput } from './stream.js';
 import { formatSpend, runSessions, spendStatus } from './spend.js';
 import { estimateSource } from '../providers/openai/usage.js';
+import { getProvider, selectableProviders } from '../providers/index.js';
 
 // the pending prompt, as readable text (the command, path, url...) rather than a JSON
 // dump; a question carries its options so the tile can render buttons
@@ -38,13 +39,33 @@ export function serializeWorker(w) {
     mult: w.provider === 'openai' ? null : multiplier(w.model),
     mode: w.effectiveMode ?? null,
     wantMode: w.permissionMode ?? null,
+    controls: {
+      mode: !!w.adapter?.capabilities.mode && !!w.ready,
+      model: w.provider === 'openai' ? (w.ready ? 'handoff' : null) : 'live',
+      effort: !!w.adapter?.capabilities.effort && !!w.ready,
+      compact: !!w.session?.compact && !!w.ready,
+    },
   };
 }
 
 export function snapshot(state) {
   const spend = spendStatus(runSessions(state));
+  const provider = state.provider ?? 'claude';
+  const adapter = getProvider(provider);
+  const models = state.orchestrator?.session?.models ?? [];
   return {
-    provider: state.provider ?? 'claude',
+    provider,
+    providers: selectableProviders(),
+    launcherDefaults: state.launcher ? state.launcherDefaults : undefined,
+    controls: {
+      modes: adapter.modes ?? [],
+      mode: !!adapter.capabilities?.mode,
+      restart: !!adapter.capabilities?.attach,
+      shell: provider === 'claude',
+      coldResume: !!adapter.capabilities?.coldResume,
+    },
+    catalog: provider === 'openai' ? models.map(({ id, label, efforts, isDefault }) => ({ id, label, efforts, isDefault }))
+      : Object.keys(adapter.models ?? {}).map(id => ({ id, label: id, efforts: adapter.efforts })),
     orchestrator: serializeWorker(state.orchestrator),
     workers: state.workers.map(serializeWorker),
     budget: Number.isFinite(state.budget) ? state.budget : null, // null = unlimited

@@ -5,12 +5,12 @@ import { lastState } from './render.js';
 import { parseLauncherBudget } from './launcher.js';
 
 // plan meter: always visible; says how fresh each number is
-export function renderPlanUsage(pu) {
+export function renderPlanUsage(pu, provider) {
   const wrap = document.getElementById('s-plan-wrap');
   const el = document.getElementById('s-plan');
   wrap.hidden = false;
-  if (pu?.provider === 'openai') {
-    el.textContent = pu.windows.map(w => `${w.minutes == null ? 'quota' : w.minutes + 'm'} ${w.percent}%`).join(' · ') || 'unavailable';
+  if (provider === 'openai') {
+    el.textContent = (pu?.windows ?? []).map(w => `${w.minutes == null ? 'quota' : w.minutes + 'm'} ${w.percent}%`).join(' · ') || 'unavailable';
     wrap.title = 'ChatGPT quota usage';
     el.style.color = '';
     el.style.opacity = '';

@@ -35,7 +35,11 @@ export function parseArgs(argv, startCwd) {
       if (!a.effort) throw new Error('Specify a reasoning effort after --effort.');
     }
     else if (argv[i] === '--budget') { a.budget = parseBudget(argv[++i]) ?? a.budget; a.budgetFromArgs = true; }
-    else if (argv[i] === '--orch-model') a.orchModel = argv[++i];
+    else if (argv[i] === '--orch-model') {
+      a.orchModel = argv[++i];
+      a.orchModelFromArgs = true;
+      if (!a.orchModel) throw new Error('Specify a model ID after --orch-model.');
+    }
     else if (argv[i] === '--recycle-at') a.recycleAt = parseInt(argv[++i], 10);
     else if (argv[i] === '--tui') a.useTui = true;
     else if (argv[i] === '--host') a.host = argv[++i];
