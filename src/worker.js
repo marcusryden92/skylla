@@ -10,7 +10,7 @@ let nextWorkerNum = 1;
 
 export class Worker extends EventEmitter {
 
-  constructor({ name, model, cwd, color, systemPrompt, permissionMode, settingsFile, disallowedTools,
+  constructor({ name, model, effort, cwd, color, systemPrompt, permissionMode, settingsFile, disallowedTools,
                 direct, hostsDir, provider = 'claude' }) {
     super();
     this.provider = provider;
@@ -23,6 +23,7 @@ export class Worker extends EventEmitter {
     this.settingsFile = settingsFile;
     this.name = name ?? `w${nextWorkerNum++}`;
     this.model = model;
+    this.effort = effort;
     this.cwd = cwd;
     this.color = color ?? COLORS[(nextWorkerNum - 2) % COLORS.length];
     this.systemPrompt = systemPrompt;
@@ -89,10 +90,9 @@ export class Worker extends EventEmitter {
     const listen = (event, fn) => session.on(event, (...args) => {
       if (this.session === session && (this.status !== 'killed' || event === 'exit')) fn(...args);
     });
-    const sync = () => {
+    const syncSettings = () => {
       this.model = session.model ?? this.model;
       this.effectiveMode = session.effectiveMode ?? null;
-      this.emit('update');
     };
     const exit = event => {
       if (this.session !== session) return;
@@ -102,13 +102,14 @@ export class Worker extends EventEmitter {
         this.pushLine('[skylla] session exited before initialization');
       }
       this.session = null;
+      this.progress = null;
       this.ready = false;
       if (this.status === 'running') this.status = event.code === 0 ? 'done' : 'error';
       this.emit('exit', event);
       this.emit('update');
     };
     const fail = err => {
-      if (this.session !== session) return;
+      if (this.session !== session || this.status === 'killed') return;
       this.pushLine('[skylla] session failed: ' + err.message);
       this.pendingSends = [];
       this.status = 'error';
@@ -127,11 +128,12 @@ export class Worker extends EventEmitter {
       this.opening = false;
       this.ready = true;
       this.status = 'idle';
+      syncSettings();
       this.emit('ready', nativeId, { resume });
       for (const text of this.pendingSends.splice(0)) this.send(text);
-      sync();
+      this.emit('update');
     });
-    listen('update', sync);
+    listen('update', () => { syncSettings(); this.emit('update'); });
     listen('line', line => this.pushLine(line));
     listen('activity', () => { this.lastActivity = Date.now(); });
     listen('context', tokens => { this.contextTokens = tokens; });
@@ -139,9 +141,16 @@ export class Worker extends EventEmitter {
       this.cost += costDelta;
       this.generationCost += costDelta;
     });
-    for (const event of ['text', 'shell', 'ratelimit', 'progress'])
+    listen('running', () => { this.status = 'running'; this.emit('update'); });
+    listen('progress', fragment => {
+      const previous = fragment && this.progress?.id === fragment.id ? this.progress.text : '';
+      this.progress = fragment ? { id: fragment.id, text: (previous + fragment.delta).slice(-4096) } : null;
+      this.emit('update');
+    });
+    for (const event of ['text', 'shell', 'ratelimit'])
       listen(event, data => this.emit(event, data));
     listen('result', result => {
+      this.progress = null;
       this.status = result.failed ? 'error' : 'idle';
       this.emit('result', result);
       if (this.effortRestartPending && this.session === session) this.restartForEffort();

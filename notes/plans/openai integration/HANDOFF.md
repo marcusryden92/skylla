@@ -4,9 +4,9 @@
 
 ## Current
 
-- **Completed** — 1.2 · Persist provider identity.
-- **Next** — [2.0 · Connect to Codex over stdio](2.0-codex-session.md). Check the stable CLI schema and build the stdio client with an offline test peer.
-- **Watch for** — An interrupted orchestrator startup with no confirmed ID blocks resume. Keep the new Codex adapter private while policies and recovery remain unfinished.
+- **Completed** — 2.0 · Connect to Codex over stdio.
+- **Next** — [2.1 · Enforce permissions and guardrails](2.1-permissions.md). Check sandbox and tool policy enforcement before permitting any writable Codex sessions.
+- **Watch for** — Current policy is read-only with no escalations. No live model turns, writable workspace tests or end-to-end delegation yet. Claude verification uses the synthetic peer.
 
 ## History
 
@@ -46,6 +46,15 @@
 - **Verification** — `npm.cmd test` passed both smoke tests and 11 tests, including `test/manifest.test.js` for mixed ownership, interruption, history, weekly totals and approval recovery.
 - **Risks or blockers** — An interrupted orchestrator startup with no confirmed ID blocks resume. Keep the new Codex adapter private while policies and recovery remain unfinished.
 - **Next** — [2.0 · Connect to Codex over stdio](2.0-codex-session.md). Check the stable CLI schema and build the stdio client with an offline test peer.
+
+### 2.0 · Connect to Codex over stdio · 2026-12-30
+
+- **Base and commit** — `4f048f3` → `Add the Codex app-server session adapter`
+- **Changes** — Added the private Codex stdio client, command resolver, session and offline peer. The installed CLI 0.180.0 completed initialize, initialized, account/read, model/list and a read-only thread/start in a temporary directory. Nine models included a default. No model prompt was sent.
+- **Decisions** — Only a successful turn with an explicit final_answer phase reaches the text event. Missing phases and commentary are display-only. The fake exercises turn/start, turn/interrupt, item events and turn/completed. The descriptor stays outside the production registry.
+- **Verification** — `node --test test/codex.test.js` and `npm.cmd test` passed. The full suite includes 22 offline tests plus host and preferences smoke tests. Verified the generated stable protocol schema and removed temporary files.
+- **Risks or blockers** — Current policy is read-only with no escalations. No live model turns, writable workspace tests or end-to-end delegation yet. Claude verification uses the synthetic peer.
+- **Next** — [2.1 · Enforce permissions and guardrails](2.1-permissions.md). Check sandbox and tool policy enforcement before permitting any writable Codex sessions.
 
 ## Entry template
 

@@ -29,7 +29,7 @@ export function serializeWorker(w) {
     sessions: w.sessionIds ?? [],
     effort: w.effort ?? null,
     perm: w.permRequests?.[0] ? serializePerm(w.permRequests[0], w.permRequests.length - 1, w.cwd) : null,
-    lines: w.lines.slice(-300), // broadcast tail only; deep history comes from /lines on demand
+    lines: w.progress ? [...w.lines.slice(-299), w.progress.text] : w.lines.slice(-300),
     label: resolvePricing(w.model)?.label ?? w.model ?? '?',
     mult: multiplier(w.model),
     mode: w.effectiveMode ?? null,
