@@ -74,6 +74,7 @@ export class Worker extends EventEmitter {
     const session = this.session = this.adapter.createSession({
       name: this.name, cwd: this.cwd, model: this.model, effort: this.effort,
       permissionMode: this.permissionMode, systemPrompt: this.systemPrompt,
+      generation: this.generation + (resume ? 0 : 1),
       direct: this.direct, hostsDir: this.hostsDir, settingsFile: this.settingsFile,
       disallowedTools: this.disallowedTools,
     });

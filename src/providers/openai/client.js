@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { StringDecoder } from 'node:string_decoder';
 import { ProcessTransport } from '../transport.js';
+import { policyArgs } from './policy.js';
 import { resolveCodexCommand } from './command.js';
 
 const MAX_LINE = 8 * 1024 * 1024;
@@ -30,10 +31,13 @@ export class CodexClient extends EventEmitter {
     const command = resolveCodexCommand();
     if (!command) throw new Error('Install Codex CLI or set SKYLLA_CODEX_CLI to its absolute executable path.');
     this.transport.launch({
-      bin: command.bin, args: [...command.args, 'app-server', '--forced-login-method', 'chatgpt'],
+      bin: command.bin, args: [...command.args, 'app-server', '--forced-login-method', 'chatgpt', ...policyArgs],
       env: process.env,
     });
-    const hello = await this.request('initialize', { clientInfo: { name: 'skylla', title: 'Skylla', version: '0.1.0' } });
+    const hello = await this.request('initialize', {
+      clientInfo: { name: 'skylla', title: 'Skylla', version: '0.1.0' },
+      capabilities: { experimentalApi: true }, // isolatedDynamicTools must be explicitly confirmed
+    });
     if (!hello?.userAgent) throw new Error('Incompatible Codex app-server. Check your CLI version.');
     this.write({ method: 'initialized', params: {} });
     const auth = await this.request('account/read', { refreshToken: false });

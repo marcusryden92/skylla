@@ -24,6 +24,11 @@ export function setBudget(n) {
 
 // One mode for the whole run: live sessions switch now, later launches inherit it.
 export function setPermMode(mode) {
+  const sessions = [state.orchestrator, ...state.workers].filter(Boolean);
+  if (sessions.some(w => !w.adapter.capabilities.mode || !w.adapter.modes.includes(mode) || (w.active && !w.ready))) {
+    state.orchestrator?.pushLine('[skylla] cannot change permission mode for this run. Current policy retained.');
+    return rerender();
+  }
   state.permMode = mode;
   for (const w of [state.orchestrator, ...state.workers]) w?.setPermissionMode(mode);
   state.orchestrator?.pushLine(`[skylla] permission mode: ${mode}`);

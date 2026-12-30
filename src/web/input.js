@@ -93,7 +93,7 @@ input.addEventListener('keydown', e => {
       const toAsker = m ? m[1].toLowerCase() === asker.name.toLowerCase() : asker.name === 'orch';
       const answer = (m ? m[2] : input.value).trim();
       if (toAsker && answer && !answer.startsWith('/')) { // slash commands still run as commands
-        fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: '@' + asker.name + ' /answer ' + answer }) });
+        fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: '@' + asker.name + ' /answer ' + answer, requestId: asker.perm.id }) });
         input.value = '';
         updateMirror();
         return;
@@ -103,7 +103,7 @@ input.addEventListener('keydown', e => {
       const w = permTarget();
       if (w?.perm.questions) return; // a question needs an answer, not an allow
       if (w) {
-        fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: '@' + w.name + ' /allow' }) });
+        fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: '@' + w.name + ' /allow', requestId: w.perm.id }) });
         input.value = '';
         updateMirror();
       }

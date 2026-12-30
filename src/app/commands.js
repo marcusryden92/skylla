@@ -10,7 +10,7 @@ import { setBudget, setPermMode, swapModel } from './settings.js';
 
 // "@w1 msg" or "@<session-id prefix> msg" routes to that worker; default orchestrator.
 // "/model <alias>" (routable with @) swaps that session's model via handoff-recycle.
-export function handleUserInput(text) {
+export function handleUserInput(text, requestId) {
   text = text.trim();
   if (!text) return;
   if (state.launcher) {
@@ -29,6 +29,11 @@ export function handleUserInput(text) {
       return rerender();
     }
     text = m[2];
+  }
+  // Dashboard clicks refer to one exact card. Typed commands target the current request.
+  if (requestId !== undefined && (!target?.permRequests?.length || target.permRequests[0].id !== requestId)) {
+    target?.pushLine('[skylla] request expired. No answer sent.');
+    return rerender();
   }
   const mm = text.match(/^\/model\s+(\S+)\s*$/);
   if (mm) return swapModel(target, mm[1].toLowerCase());
@@ -65,14 +70,14 @@ export function handleUserInput(text) {
       } catch { /* not JSON: treat as free text */ }
     }
     if (target.permRequests?.[0]?.tool !== 'AskUserQuestion') target.pushLine('[skylla] no question pending');
-    else if (answers) target.respondPermission(true, answers);
+    else if (answers) target.respondPermission(true, answers, requestId);
     else target.answerAll(ans[1].trim());
     return rerender();
   }
   const perm = text.match(/^\/(allow|deny)\s*$/);
   if (perm) {
     if (!target.permRequests?.length) target.pushLine('[skylla] no permission request pending');
-    else target.respondPermission(perm[1] === 'allow');
+    else target.respondPermission(perm[1] === 'allow', undefined, requestId);
     return rerender();
   }
   const bm = text.match(/^\/budget(?:\s+(\+)?(\d+(?:\.\d+)?|\S+(?: limit)?))?\s*$/i);

@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
-import { resolve } from 'node:path';
+import { CodexApprovals } from './approvals.js';
+import { checkConfig, modes, policyFor, verifyPolicy } from './policy.js';
 import { CodexClient } from './client.js';
 import { resolveCodexCommand } from './command.js';
 
-// A conservative private adapter. Public launch waits for the permissions and budget work.
+// Public launch waits for metering and recovery.
 export class CodexSession extends EventEmitter {
   constructor(options) {
     super();
@@ -11,7 +12,8 @@ export class CodexSession extends EventEmitter {
     this.client = new CodexClient(options);
     this.queue = [];
     this.turn = null;
-    this.client.on('request', message => this.deny(message));
+    this.approvals = new CodexApprovals(this);
+    this.client.on('request', message => this.notify(message));
     this.client.on('notification', message => this.notify(message));
     this.client.on('failure', err => this.fail(err));
     this.client.on('exit', event => {
@@ -25,33 +27,40 @@ export class CodexSession extends EventEmitter {
   async open({ id, meta }) {
     if (id || meta) throw new Error('Codex recovery is not available yet');
     const { cwd, model, effort, systemPrompt } = this.options;
+    const mode = this.options.permissionMode ?? 'manual';
+    const policy = policyFor(mode);
     this.models = await this.client.connect();
+    await checkConfig(this.client, cwd);
     const chosen = model && model !== 'auto'
       ? this.models.find(m => m.id === model) : this.models.find(m => m.isDefault);
     if (!chosen) throw new Error('Codex model unavailable. Choose a model available to this ChatGPT account.');
     if (effort && !chosen.efforts.includes(effort)) throw new Error('Unsupported Codex reasoning effort');
     const started = await this.client.request('thread/start', {
-      model: chosen.id, modelProvider: 'openai', cwd, developerInstructions: systemPrompt,
-      sandbox: 'read-only', approvalPolicy: 'never', ephemeral: false,
+      model: chosen.id, modelProvider: 'openai', cwd,
+      baseInstructions: 'You are a coding assistant in Skylla. Use the provided workspace tools. Delegate only through Skylla.',
+      developerInstructions: systemPrompt || 'Work within the assigned directory.',
+      ...policy,
     });
     if (!started?.thread?.id || typeof started.thread.id !== 'string' ||
-        started.modelProvider !== 'openai' || started.model !== chosen.id ||
-        typeof started.cwd !== 'string' || resolve(started.cwd) !== resolve(cwd) ||
-        started.sandbox?.type !== 'readOnly' || started.sandbox.networkAccess ||
-        started.approvalPolicy !== 'never')
-      throw new Error('Codex returned an unexpected model, workspace or permission policy. No prompt was sent.');
+        started.modelProvider !== 'openai' || started.model !== chosen.id)
+      throw new Error('Codex returned an unexpected model or session. No prompt was sent.');
+    await verifyPolicy(this.client, started, cwd, mode);
     this.threadId = started.thread.id;
     this.model = started.model;
-    this.effectiveMode = 'read-only';
+    this.effectiveMode = mode;
     this.emit('ready', this.threadId);
   }
 
-  deny({ id, method }) {
-    if (['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method))
-      this.client.write({ id, result: { decision: 'decline' } });
-    else if (method === 'item/permissions/requestApproval')
-      this.client.write({ id, result: { permissions: {}, scope: 'turn' } });
-    else this.client.write({ id, error: { code: -32601, message: 'Unsupported request' } });
+  get permRequests() { return this.approvals.queue; }
+
+  respondPermission(allow, answers, id = this.permRequests[0]?.id) {
+    return this.approvals.respond(allow, answers, id);
+  }
+
+  answerAll(text) {
+    const req = this.permRequests[0];
+    if (req?.tool !== 'AskUserQuestion') return false;
+    return this.respondPermission(true, Object.fromEntries(req.input.questions.map(q => [q.id, text])), req.id);
   }
 
   send(text) {
@@ -94,6 +103,7 @@ export class CodexSession extends EventEmitter {
     const turn = this.turn;
     if (!turn || turn.interruptSent) return;
     turn.cancel = true;
+    this.approvals.clear(true);
     if (!turn.id) return;
     turn.interruptSent = true;
     this.client.request('turn/interrupt', { threadId: this.threadId, turnId: turn.id })
@@ -102,8 +112,12 @@ export class CodexSession extends EventEmitter {
 
   notify(message) {
     const { method, params: p } = message;
+    if (this.stopping) return;
     const turn = this.turn;
-    if (!turn || this.stopping || p?.threadId !== this.threadId) return;
+    if (message.id != null && (!turn || turn.id || turn.compact || p?.threadId !== this.threadId))
+      return this.approvals.request(message);
+    if (p?.threadId !== this.threadId) return;
+    if (!turn) return;
     if (turn.compact && !turn.id) {
       if (method !== 'turn/started' || !p.turn?.id) return;
       clearTimeout(turn.timer);
@@ -119,6 +133,7 @@ export class CodexSession extends EventEmitter {
       turn.early.push(message);
       return;
     }
+    if (method === 'serverRequest/resolved') return this.approvals.resolve(p.requestId);
     if ((method === 'turn/completed' ? p.turn?.id : p.turnId) !== turn.id) return;
     this.emit('activity');
     if (method === 'item/agentMessage/delta' && !turn.items.has(p.itemId)) {
@@ -128,6 +143,7 @@ export class CodexSession extends EventEmitter {
     } else if (method === 'item/completed') {
       this.item(turn, p.item);
     } else if (method === 'turn/completed') {
+      this.approvals.clear();
       if (!Array.isArray(p.turn.items)) return this.fail(new Error('Malformed Codex turn completion'));
       for (const item of p.turn.items) this.item(turn, item);
       const status = turn.cancel ? 'interrupted' : p.turn.status;
@@ -173,6 +189,7 @@ export class CodexSession extends EventEmitter {
   kill() {
     clearTimeout(this.turn?.timer);
     this.stopping = true;
+    this.approvals.clear();
     this.queue = [];
     this.client.close();
   }
@@ -180,7 +197,7 @@ export class CodexSession extends EventEmitter {
 
 export const openai = {
   id: 'openai', label: 'OpenAI · Codex',
-  available: () => !!resolveCodexCommand(),
+  available: () => !!resolveCodexCommand(), modes,
   capabilities: { attach: false, resume: false, model: false, mode: false, effort: false },
   createSession: options => new CodexSession(options),
 };

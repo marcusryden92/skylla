@@ -100,9 +100,9 @@ export function panelFor(name, container, big) {
       <div class="body"></div>`;
     container.appendChild(el);
     el.querySelector('.p-allow').addEventListener('click', () =>
-      fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: `@${name} /allow` }) }));
+      fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: `@${name} /allow`, requestId: el.querySelector('.permbar').requestId }) }));
     el.querySelector('.p-deny').addEventListener('click', () =>
-      fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: `@${name} /deny` }) }));
+      fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: `@${name} /deny`, requestId: el.querySelector('.permbar').requestId }) }));
 
     const head = el.querySelector('.head');
     // synthetic tiles (::shell) only get maximize; orch loses diff/kill
@@ -215,7 +215,7 @@ function renderAskCard(card, name, perm) {
   card.dataset.id = perm.id;
   const qs = perm.questions;
   const instant = qs.length === 1 && !qs[0].multiSelect;
-  const post = text => fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: `@${name} ${text}` }) });
+  const post = text => fetch(api('/send'), { method: 'POST', body: JSON.stringify({ text: `@${name} ${text}`, requestId: perm.id }) });
   card.innerHTML = qs.map((q, qi) => `
     <div class="aq" data-q="${qi}">
       <div class="aq-text">${q.header ? `<span class="aq-head">${esc(q.header)}</span>` : ''}${esc(q.question)}${q.multiSelect ? ' <span class="aq-hint">(pick any)</span>' : ''}</div>
@@ -230,19 +230,19 @@ function renderAskCard(card, name, perm) {
       ${instant ? '' : '<button class="aq-send">Send</button>'}
     </div>`;
   const collect = () => {
-    const answers = {};
+    const answers = Object.create(null);
     card.querySelectorAll('.aq').forEach(row => {
       const q = qs[+row.dataset.q];
       const picked = [...row.querySelectorAll('.aq-opt.on')].map(b => q.options[+b.dataset.o].label);
       const other = row.querySelector('.aq-other').value.trim();
       if (other) picked.push(other);
-      if (picked.length) answers[q.question] = picked.join(', ');
+      if (picked.length) answers[q.id ?? q.question] = picked.join(', ');
     });
     return answers;
   };
   const send = () => {
     const answers = collect();
-    if (!Object.keys(answers).length) return;
+    if (!Object.keys(answers).length || qs.some(q => q.id && !answers[q.id])) return;
     card.classList.add('sent');
     post('/answer ' + JSON.stringify(answers));
   };
@@ -281,6 +281,7 @@ export function renderWorker(p, w) {
   el.classList.toggle('dead', w.status === 'done' || w.status === 'killed' || w.status === 'error');
 
   const pb = el.querySelector('.permbar');
+  pb.requestId = w.perm?.id ?? null;
   const asking = !!w.perm?.questions;
   pb.hidden = !w.perm || asking;
   if (w.perm && !asking) {

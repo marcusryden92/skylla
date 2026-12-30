@@ -67,7 +67,7 @@ test('ChatGPT handshake, serialized turns, tools and final message isolation', a
   assert.deepEqual(w.sessionIds, ['thread-123']);
   assert.equal(w.model, 'Model-A');
   assert.deepEqual(readyModels, ['Model-A']);
-  assert.equal(w.effectiveMode, 'read-only');
+  assert.equal(w.effectiveMode, 'acceptEdits');
   assert.deepEqual(w.session.models[0].efforts, ['high']);
   assert.ok(progress.includes('å🌲'));
   assert.equal(w.lines.filter(l => l === 'reply tools').length, 1);
@@ -99,6 +99,9 @@ test('ChatGPT handshake, serialized turns, tools and final message isolation', a
 for (const [scenario, expected] of [
   ['timeout', /timed out/], ['invalid', /Malformed/], ['exit', /exited/],
   ['wrong', /codex login/], ['incompatible', /Incompatible/], ['unsafe', /permission policy/],
+  ['shell_tool', /could not confirm/], ['multi_agent', /could not confirm/],
+  ['native', /permission policy/],
+  ['managed', /Managed permissions/],
   ['unavailable', /model unavailable/],
 ]) {
   test('Codex rejects ' + scenario + ' without sending a task', async t => {

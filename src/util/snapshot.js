@@ -8,9 +8,10 @@ import { askQuestions, summarizeInput } from './stream.js';
 function serializePerm(r, more, cwd) {
   if (r.tool === 'AskUserQuestion') {
     const questions = askQuestions(r.input);
+    if (r.rpcId != null) questions.forEach((q, i) => { q.id = r.input.questions[i].id; });
     return { id: r.id, tool: r.tool, detail: questions.map(q => q.question).join(' / ').slice(0, 300), questions, more };
   }
-  return { id: r.id, tool: r.tool, detail: summarizeInput(r.input, cwd, 400), more };
+  return { id: r.id, tool: r.tool, detail: r.detail ?? summarizeInput(r.input, cwd, 400), more };
 }
 
 export function serializeWorker(w) {

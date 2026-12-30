@@ -63,7 +63,10 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       req.on('close', () => clients.delete(res));
     } else if (u.pathname === '/send' && req.method === 'POST') {
       readBody(req, res, body => {
-        try { onInput(String(JSON.parse(body).text ?? '')); } catch { /* ignore bad payloads */ }
+        try {
+          const { text, requestId } = JSON.parse(body);
+          onInput(String(text ?? ''), requestId);
+        } catch { /* ignore bad payloads */ }
         res.writeHead(204).end();
       });
     } else if (u.pathname === '/open' && req.method === 'POST') {

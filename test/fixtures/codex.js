@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline';
 import { appendFileSync } from 'node:fs';
 
 const scenario = process.env.SKYLLA_TEST_CODEX;
+const disabled = ['shell_tool', 'multi_agent', 'multi_agent_v2', 'code_mode', 'apps', 'plugins', 'hooks'];
+for (const name of disabled) assert.equal(process.argv[process.argv.indexOf(name) - 1], '--disable');
 const threadId = 'thread-123';
 const write = obj => console.log(JSON.stringify(obj));
 let stage = 0, number = 0, active;
@@ -19,9 +21,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params, result } = JSON.parse(line);
   appendFileSync('wire.jsonl', line + '\n');
   const reply = result => write({ id, result });
-  if (stage < 6) assert.equal(method, ['initialize', 'initialized', 'account/read', 'model/list', 'model/list', 'thread/start'][stage++]);
+  if (stage < 9) assert.equal(method, ['initialize', 'initialized', 'account/read', 'model/list', 'model/list', 'configRequirements/read', 'config/read', 'thread/start', 'experimentalFeature/list'][stage++]);
   if (method === 'initialize') {
     assert.equal(params.clientInfo.name, 'skylla');
+    assert.equal(params.capabilities.experimentalApi, true);
     if (scenario === 'timeout') continue;
     if (scenario === 'invalid') { console.log('broken PRIVATE_VALUE'); continue; }
     if (scenario === 'exit') process.exit(1);
@@ -39,14 +42,28 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.equal(params.cursor, 'more');
       reply({ data: [{ model: 'Model-A', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] });
     }
+  } else if (method === 'configRequirements/read') {
+    reply({ requirements: scenario === 'managed' ? { allowedSandboxModes: ['read-only'] } : null });
+  } else if (method === 'config/read') {
+    reply({ config: { web_search: 'disabled', features: Object.fromEntries(disabled.map(n => [n, false])) } });
+  } else if (method === 'experimentalFeature/list') {
+    assert.equal(params.threadId, threadId);
+    reply({ data: disabled.map(name => ({ name, enabled: scenario === name })) });
   } else if (method === 'thread/start') {
     assert.equal(params.model, 'Model-A');
     assert.equal(params.cwd, process.cwd());
     assert.equal(params.developerInstructions, 'test role');
     assert.equal(params.sandbox, 'read-only');
-    assert.equal(params.approvalPolicy, 'never');
+    assert.equal(params.ephemeral, true);
+    assert.equal(params.isolatedDynamicTools, true);
+    assert.deepEqual(params.environments, []);
+    assert.deepEqual(params.dynamicTools.map(t => t.name), ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask']);
+    assert.equal(params.approvalPolicy, 'on-request');
+    assert.equal(params.approvalsReviewer, 'user');
     reply({ thread: { id: threadId }, model: params.model, modelProvider: 'openai', cwd: params.cwd,
-      sandbox: { type: scenario === 'unsafe' ? 'dangerFullAccess' : 'readOnly' }, approvalPolicy: 'never' });
+      isolatedDynamicTools: scenario !== 'native',
+      sandbox: { type: scenario === 'unsafe' ? 'dangerFullAccess' : 'readOnly', networkAccess: false },
+      approvalPolicy: params.approvalPolicy, approvalsReviewer: params.approvalsReviewer });
   } else if (method === 'thread/compact/start') {
     assert.equal(params.threadId, threadId);
     active = 'manual-compact';

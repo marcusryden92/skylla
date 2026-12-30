@@ -4,9 +4,9 @@
 
 ## Current
 
-- **Completed** — 2.0 and the requested context commands for both roles.
-- **Next** — [2.1 · Enforce permissions and guardrails](2.1-permissions.md). Check sandbox and tool policy enforcement before permitting any writable Codex sessions.
-- **Watch for** — Current policy is read-only with no escalations. No live model turns, writable workspace tests or end-to-end delegation yet. Claude verification uses the synthetic peer.
+- **Completed** — 2.1 · Enforce permissions and guardrails.
+- **Next** — [2.2 · Account for usage and budgets](2.2-usage.md). Normalize cost and usage without sharing Claude rates or treating unknown amounts as zero.
+- **Watch for** — OpenAI remains private. Temporary threads require Skylla-managed recovery. The workspace tools support bounded text operations, without shell access. Live provider turns and interactive UI testing remain outstanding.
 
 ## History
 
@@ -63,6 +63,15 @@
 - **Decisions** — [Claude native compaction](https://code.claude.com/docs/en/agent-sdk/skills) accepts focus text. [Codex thread compaction](https://developers.openai.com/codex/app-server/) uses a dedicated request and waits for a contextCompaction item. Both require confirmation before resetting the context meter.
 - **Verification** — `npm.cmd test` passed both smoke tests and 24 offline tests including direct and hosted command routing, idle resume and Codex compaction. No live model prompt was sent.
 - **Next** — [2.1 · Permissions](2.1-permissions.md). Retain user-requested command coverage in [3.0](3.0-orchestration.md).
+
+### 2.1 · Enforce permissions and guardrails · 2026-12-30
+
+- **Base and commit** — `3e0bec6` → `Route Codex approvals and enforce worker restrictions`
+- **Changes** — Added isolated workspace tools, launch policy checks and per-request approvals. Dashboard replies include a card ID. Tests cover two workers with overlapping RPC IDs, changed edit targets, cancellation, workspace boundaries and repeated question labels.
+- **Decisions** — [Effective policy](2.1-permissions.md) permits ask or manual at startup. Native shell, delegation and broad permission grants are unavailable. A local fixture showed that feature flags alone still exposed native delegation, so both roles require confirmed isolatedDynamicTools. CLI 0.180.0 requires temporary threads for this policy. Updated recovery and orchestration steps.
+- **Verification** — `npm.cmd test` passed 32 offline tests and two smoke tests. `node test/codex-policy-probe.js` passed against the installed CLI with a loopback model fixture. Both modes also opened with ChatGPT sign-in in disposable directories without sending a live model prompt.
+- **Risks or blockers** — OpenAI remains private. Temporary threads require Skylla-managed recovery. The workspace tools support bounded text operations, without shell access. Live provider turns and interactive UI testing remain outstanding.
+- **Next** — [2.2 · Account for usage and budgets](2.2-usage.md). Normalize cost and usage without sharing Claude rates or treating unknown amounts as zero.
 
 ## Entry template
 
