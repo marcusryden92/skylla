@@ -88,6 +88,7 @@ function finishHandoff(o, text) {
   const handoff = o.handoffFile;
   const cb = () => {
     o.escalating = false;
+    o.handoffFile = null;
     o.preEscalation = null;
     o.contextTokens = 0;
     let target = o.pendingModel ?? currentOrchModel();
@@ -105,7 +106,7 @@ function finishHandoff(o, text) {
     o.start(`You are taking over as SKYLLA orchestrator mid-run. Read your predecessor's handoff at "${handoff}" and continue managing the run from there.`);
     saveManifest();
   };
-  if (o.active) { o.once('exit', cb); o.kill(); } else cb();
+  o.replaceSession(cb);
 }
 
 // one @@DIRECTIVE from the orchestrator's reply
@@ -158,17 +159,19 @@ export function buildOrchestrator(model) {
     disallowedTools: ['Agent', 'Task'],
   });
   o.on('opening', saveManifest);
+  o.on('firstInput', saveManifest);
   o.on('ready', (_, { resume }) => { if (!resume) saveManifest(); });
   o.on('update', rerender);
   o.on('ratelimit', info => applyRateLimit(info, o.model));
   recordShell(o);
   o.on('text', text => {
     appendFileSync(join(orchRunDir, 'orch.log'), text + '\n---\n');
-    if (text.includes('===HANDOFF_DONE===') && o.escalating) return finishHandoff(o, text);
+    if (/^===HANDOFF_DONE===\s*$/m.test(text) && o.escalating) return finishHandoff(o, text);
     for (const d of parseDirectives(text)) runDirective(d);
   });
-  o.on('result', () => {
+  o.on('result', result => {
     saveManifest();
+    if (result.compact || o.pendingCompact != null) return;
     // code-side escalation trigger: context pressure the model can't be trusted to notice
     if (o.contextPct >= Math.max(state.recycleAtPct, o.snoozeUntilPct ?? 0) && !o.escalating)
       escalateOrch(`context at ${o.contextPct}%`, modelAlias(o.model) ?? currentOrchModel(), { assess: true });

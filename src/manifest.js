@@ -60,7 +60,7 @@ export function sessionRecord(w) {
   return {
     provider: w.provider, name: w.name, model: w.model, color: w.color, status: w.status,
     cost: w.cost, sessions: [...w.sessionIds], generation: w.generation, cwd: w.cwd,
-    effort: w.effort, opening: w.opening || undefined,
+    effort: w.effort, opening: w.opening || undefined, cleared: w.cleared || undefined,
   };
 }
 

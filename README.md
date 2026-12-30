@@ -47,8 +47,9 @@ Messages go to the orchestrator by default. Prefix `@name` or
 |---|---|
 | `/model <m>` | switch that session's model, keeping the conversation (also the model button under the input box) |
 | `/effort <level>` | low · medium · high · xhigh · max; reopens the same session, conversation kept |
-| `/handoff [m]` | controlled compaction: handoff file → fresh context, optionally on another model (aliases: `/recycle`, `/pipe`) |
-| `/clear` | hard context reset, no handoff (workers only) |
+| `/clear` | start an empty session in this panel, retaining costs and model. Clearing the orchestrator resets plan approval and leaves workers running. |
+| `/compact [focus]` | summarize in the current session. Claude accepts optional focus instructions. If busy, compaction waits for the turn to finish. |
+| `/handoff [m]` | write a handoff file and continue in a fresh session, optionally on another model. Aliases include `/recycle` and `/pipe`. |
 | `/stop` (`/esc`) | interrupt the current turn; session stays alive |
 | `/kill` | kill + retire a worker (panel removed, cost kept) |
 | `/status` | print model, gen, ctx %, cost, session id (free, local) |

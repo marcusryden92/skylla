@@ -133,9 +133,24 @@ export function handleUserInput(text) {
     target.pushLine(`[skylla] ${target.name}: ${target.model} · gen ${target.generation} · ctx ${target.contextPct}% · $${target.cost.toFixed(2)} · ${target.status} · session ${target.sessionIds.at(-1)?.slice(0, 8) ?? '-'}`);
     return rerender();
   }
-  // controlled compaction: handoff -> fresh context, optionally on another model.
+  const compact = text.match(/^\/compact(?:\s+([\s\S]+))?$/i);
+  if (compact) {
+    target.compact(compact[1]?.trim());
+    return rerender();
+  }
+  if (/^\/clear$/i.test(text)) {
+    if (target.escalating || target.handoffFile) cancelHandoff(target, 'context cleared');
+    if (target === state.orchestrator) {
+      state.pendingPlan = null;
+      state.planApproved = false;
+      state.done = false;
+    }
+    target.clear();
+    return rerender();
+  }
+  // A handoff transfers work to a fresh session, optionally on another model.
   // /handoff is the canonical name; /recycle and /pipe are aliases.
-  const rc = text.match(/^\/(?:handoff|recycle|pipe)(?:\s+(\S+))?\s*$/);
+  const rc = text.match(/^\/(?:handoff|recycle|pipe)(?:\s+(\S+))?\s*$/i);
   if (rc) {
     // /recycle fable == /model fable; same-model /recycle falls through to a plain refresh
     if (rc[1] && modelAlias(target.model) !== rc[1].toLowerCase())
@@ -143,15 +158,6 @@ export function handleUserInput(text) {
     if (target === state.orchestrator) escalateOrch('user requested recycle', currentOrchModel());
     else if (target.active) { target.pushLine('[skylla] manual recycle via handoff'); requestHandoff(target); }
     else { target.pushLine('[skylla] not running - nothing to recycle'); rerender(); }
-    return;
-  }
-  if (/^\/clear\s*$/.test(text)) { // hard reset: fresh context, NO handoff
-    if (target === state.orchestrator) {
-      target.pushLine('[skylla] refusing to /clear the orchestrator - use /recycle (handoff keeps the run coherent)');
-      return rerender();
-    }
-    const fresh = () => { target.contextTokens = 0; target.start('Your context was cleared by the user. Await instructions.'); };
-    if (target.active) { target.once('exit', fresh); target.kill(); } else fresh();
     return;
   }
   if (/^\/kill\s*$/.test(text)) {

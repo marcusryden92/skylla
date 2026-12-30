@@ -4,7 +4,7 @@
 
 ## Current
 
-- **Completed** — 2.0 · Connect to Codex over stdio.
+- **Completed** — 2.0 and the requested context commands for both roles.
 - **Next** — [2.1 · Enforce permissions and guardrails](2.1-permissions.md). Check sandbox and tool policy enforcement before permitting any writable Codex sessions.
 - **Watch for** — Current policy is read-only with no escalations. No live model turns, writable workspace tests or end-to-end delegation yet. Claude verification uses the synthetic peer.
 
@@ -55,6 +55,14 @@
 - **Verification** — `node --test test/codex.test.js` and `npm.cmd test` passed. The full suite includes 22 offline tests plus host and preferences smoke tests. Verified the generated stable protocol schema and removed temporary files.
 - **Risks or blockers** — Current policy is read-only with no escalations. No live model turns, writable workspace tests or end-to-end delegation yet. Claude verification uses the synthetic peer.
 - **Next** — [2.1 · Enforce permissions and guardrails](2.1-permissions.md). Check sandbox and tool policy enforcement before permitting any writable Codex sessions.
+
+### Context commands · 2026-12-30
+
+- **Base and commit** — `56d4bde` → `Support clear, compact and handoff on orchestrators and workers`
+- **Changes** — `/clear` replaces only the targeted conversation and resets orchestrator approval. `/compact` waits for the current turn, then summarizes in place. `/handoff` retains file transfer and optional model switching.
+- **Decisions** — [Claude native compaction](https://code.claude.com/docs/en/agent-sdk/skills) accepts focus text. [Codex thread compaction](https://developers.openai.com/codex/app-server/) uses a dedicated request and waits for a contextCompaction item. Both require confirmation before resetting the context meter.
+- **Verification** — `npm.cmd test` passed both smoke tests and 24 offline tests including direct and hosted command routing, idle resume and Codex compaction. No live model prompt was sent.
+- **Next** — [2.1 · Permissions](2.1-permissions.md). Retain user-requested command coverage in [3.0](3.0-orchestration.md).
 
 ## Entry template
 

@@ -47,6 +47,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.approvalPolicy, 'never');
     reply({ thread: { id: threadId }, model: params.model, modelProvider: 'openai', cwd: params.cwd,
       sandbox: { type: scenario === 'unsafe' ? 'dangerFullAccess' : 'readOnly' }, approvalPolicy: 'never' });
+  } else if (method === 'thread/compact/start') {
+    assert.equal(params.threadId, threadId);
+    active = 'manual-compact';
+    reply({});
+    notify('turn/started', { turn: { id: active } });
+    complete('completed', [{ type: 'contextCompaction', id: 'compact' }]);
   } else if (method === 'turn/start') {
     assert.ok(!active);
     assert.equal(params.threadId, threadId);

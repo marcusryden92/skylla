@@ -84,9 +84,16 @@ test('ChatGPT handshake, serialized turns, tools and final message isolation', a
   assert.deepEqual(results, ['completed', 'completed', 'interrupted', 'completed', 'failed', 'completed']);
   assert.deepEqual(replies, ['reply tools', 'reply next', 'reply again']);
   assert.equal(w.status, 'idle');
+  w.contextTokens = 1200;
+  w.compact();
+  await until(() => results.length === 7, 'native Codex compaction');
+  assert.equal(w.contextTokens, 0);
+  assert.deepEqual(w.sessionIds, ['thread-123']);
+  assert.equal(replies.length, 3);
   assert.doesNotMatch(w.lines.join('\n'), /PRIVATE_VALUE/);
   const wire = readFileSync(join(w.cwd, 'wire.jsonl'), 'utf8');
   assert.match(wire, /"decision":"decline"/);
+  assert.match(wire, /thread\/compact\/start/);
 });
 
 for (const [scenario, expected] of [

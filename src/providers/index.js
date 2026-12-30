@@ -27,7 +27,7 @@ registerProvider({
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   modes: ['acceptEdits', 'manual', 'auto', 'bypassPermissions'],
   prompts: { orchestrator: ORCHESTRATOR_PROMPT, worker: WORKER_PROMPT },
-  capabilities: { attach: true, resume: true, effort: 'restart', model: true, mode: true },
+  capabilities: { attach: true, resume: true, effort: 'restart', model: true, mode: true, compactFocus: true },
   createSession: options => new ClaudeSession(options),
   readHistory, readTranscript, firstUserMessage, contextLimitFor,
 });

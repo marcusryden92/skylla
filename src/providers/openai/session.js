@@ -55,17 +55,30 @@ export class CodexSession extends EventEmitter {
   }
 
   send(text) {
-    this.queue.push(text);
+    this.queue.push({ text });
+    this.pump();
+  }
+
+  compact() {
+    this.queue.push({ compact: true });
     this.pump();
   }
 
   async pump() {
     if (this.turn || !this.queue.length || this.stopping) return;
-    const turn = this.turn = { items: new Set(), output: new Map(), early: [], bytes: 0 };
+    const { text, compact = false } = this.queue.shift();
+    const turn = this.turn = { compact, items: new Set(), output: new Map(), early: [], bytes: 0 };
     this.emit('running');
     try {
+      if (compact) {
+        // The RPC only acknowledges submission. turn/started supplies the native turn ID.
+        await this.client.request('thread/compact/start', { threadId: this.threadId });
+        if (!this.stopping && this.turn === turn && !turn.id)
+          turn.timer = setTimeout(() => this.fail(new Error('Codex compaction did not start')), this.client.timeout);
+        return;
+      }
       const result = await this.client.request('turn/start', {
-        threadId: this.threadId, input: [{ type: 'text', text: this.queue.shift() }],
+        threadId: this.threadId, input: [{ type: 'text', text }],
         effort: this.options.effort,
       });
       if (this.stopping) return;
@@ -91,6 +104,13 @@ export class CodexSession extends EventEmitter {
     const { method, params: p } = message;
     const turn = this.turn;
     if (!turn || this.stopping || p?.threadId !== this.threadId) return;
+    if (turn.compact && !turn.id) {
+      if (method !== 'turn/started' || !p.turn?.id) return;
+      clearTimeout(turn.timer);
+      turn.id = p.turn.id;
+      if (turn.cancel) this.interrupt();
+      return;
+    }
     // A reply and its notifications can arrive in one stdout chunk, before await resumes.
     if (!turn.id) {
       turn.bytes += JSON.stringify(message).length;
@@ -111,10 +131,12 @@ export class CodexSession extends EventEmitter {
       if (!Array.isArray(p.turn.items)) return this.fail(new Error('Malformed Codex turn completion'));
       for (const item of p.turn.items) this.item(turn, item);
       const status = turn.cancel ? 'interrupted' : p.turn.status;
-      if (status === 'completed' && turn.final) this.emit('text', turn.final);
+      if (status === 'completed' && turn.compacted) this.emit('compacted');
+      if (status === 'completed' && turn.compact && !turn.compacted) this.emit('line', '[skylla] Codex did not confirm compaction');
+      if (status === 'completed' && turn.final && !turn.compact) this.emit('text', turn.final);
       if (status !== 'completed') this.emit('line', status === 'interrupted' ? '[skylla] interrupted' : '[skylla] Codex turn failed');
       this.turn = null;
-      this.emit('result', { failed: !['completed', 'interrupted'].includes(status), status });
+      this.emit('result', { failed: !['completed', 'interrupted'].includes(status), status, compact: turn.compact });
       this.emit('update');
       this.pump();
     }
@@ -123,7 +145,9 @@ export class CodexSession extends EventEmitter {
   item(turn, item) {
     if (!item?.id || turn.items.has(item.id)) return;
     turn.items.add(item.id);
-    if (item.type === 'agentMessage' && typeof item.text === 'string') {
+    if (item.type === 'contextCompaction') {
+      turn.compacted = true;
+    } else if (item.type === 'agentMessage' && typeof item.text === 'string') {
       this.emit('progress', null);
       for (const line of item.text.split('\n')) this.emit('line', line);
       if (item.phase === 'final_answer') turn.final = item.text;
@@ -147,6 +171,7 @@ export class CodexSession extends EventEmitter {
   }
 
   kill() {
+    clearTimeout(this.turn?.timer);
     this.stopping = true;
     this.queue = [];
     this.client.close();

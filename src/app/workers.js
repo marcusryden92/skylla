@@ -69,12 +69,13 @@ export function recordShell(w) {
 
 export function wireWorker(w) {
   w.on('opening', saveManifest);
+  w.on('firstInput', saveManifest);
   w.on('ready', (_, { resume }) => { if (!resume) saveManifest(); });
   w.on('ratelimit', info => applyRateLimit(info, w.model));
   w.on('update', rerender);
   recordShell(w);
   w.on('text', text => {
-    if (text.includes('===HANDOFF_DONE===')) return recycleNow(w);
+    if (/^===HANDOFF_DONE===\s*$/m.test(text) && w.handoffFile) return recycleNow(w);
     if (text.includes('===HANDOFF_REQUEST===') && !w.handoffFile) {
       w.pushLine('[skylla] handoff requested by the session');
       return requestHandoff(w);
@@ -85,13 +86,13 @@ export function wireWorker(w) {
       state.orchestrator?.send(`[${w.name} report] done (cost $${w.cost.toFixed(2)}):\n${w.lastReport}\n\n[system] ${w.name} is still alive. Once you accept this result and have no follow-up for it, @@KILL it.`);
     }
   });
-  w.on('result', () => {
+  w.on('result', result => {
     saveManifest();
     // budget + context guardrails, checked at turn boundaries
     if (w.cost > state.perWorkerBudget) {
       sysToOrch(`${w.name} exceeded per-worker budget ($${w.cost.toFixed(2)}). It was paused; decide: @@SEND to continue deliberately, or @@KILL.`);
     }
-    if (w.contextPct >= state.recycleAtPct && !w.recyclePending) {
+    if (!result.compact && w.pendingCompact == null && w.contextPct >= state.recycleAtPct && !w.recyclePending) {
       w.recyclePending = true; // recycled at next ===TASK_DONE===, not mid-flight
       w.pushLine(`[skylla] ctx ${w.contextPct}% - recycle pending at next task boundary`);
     }
@@ -119,7 +120,7 @@ function recycleNow(w) {
     if (w.swapTo) { w.model = MODEL_ALIASES[w.swapTo]; w.swapTo = null; }
     w.start(`You are resuming a task from a previous session. Read your handoff file at "${handoff}" and continue the work from there.`);
   };
-  if (w.active) { w.once('exit', cb); w.kill(); } else cb();
+  w.replaceSession(cb);
 }
 
 // stop the session (if live), then drop its panel; cost + manifest record are kept

@@ -70,7 +70,7 @@ export class Worker extends EventEmitter {
     if (resume && !id) throw new Error(`${this.name} has no session to resume`);
     if (meta && !this.adapter.capabilities.attach) throw new Error('Live attachment unsupported');
     if (resume && !this.adapter.capabilities.resume) throw new Error('Resume unsupported');
-    if (resume && !this.lines.length) this.loadHistory(id);
+    if (resume && !this.lines.length && !this.cleared) this.loadHistory(id);
     const session = this.session = this.adapter.createSession({
       name: this.name, cwd: this.cwd, model: this.model, effort: this.effort,
       permissionMode: this.permissionMode, systemPrompt: this.systemPrompt,
@@ -105,7 +105,12 @@ export class Worker extends EventEmitter {
       this.progress = null;
       this.ready = false;
       if (this.status === 'running') this.status = event.code === 0 ? 'done' : 'error';
+      this.compacting = false;
+      this.pendingCompact = null;
+      const replace = this.afterExit;
+      this.afterExit = null;
       this.emit('exit', event);
+      replace?.();
       this.emit('update');
     };
     const fail = err => {
@@ -137,6 +142,12 @@ export class Worker extends EventEmitter {
     listen('line', line => this.pushLine(line));
     listen('activity', () => { this.lastActivity = Date.now(); });
     listen('context', tokens => { this.contextTokens = tokens; });
+    listen('compacted', () => {
+      this.contextTokens = 0;
+      this.recyclePending = false;
+      this.snoozeUntilPct = 0;
+      this.pushLine('[skylla] context compacted · same session');
+    });
     listen('usage', ({ costDelta }) => {
       this.cost += costDelta;
       this.generationCost += costDelta;
@@ -152,25 +163,75 @@ export class Worker extends EventEmitter {
     listen('result', result => {
       this.progress = null;
       this.status = result.failed ? 'error' : 'idle';
+      this.compacting = false;
       this.emit('result', result);
+      if (this.session !== session || !this.ready) return;
+      if (this.pendingCompact != null) {
+        const focus = this.pendingCompact;
+        this.pendingCompact = null;
+        this.compact(focus);
+        return;
+      }
       if (this.effortRestartPending && this.session === session) this.restartForEffort();
+      else if (!this.compacting) for (const text of this.pendingSends.splice(0)) this.send(text);
     });
     listen('exit', exit);
     listen('failure', fail);
     try {
-      const opening = session.open({ id, meta });
+      const opening = session.open({ id, meta, cleared: this.cleared });
       opening?.catch(fail);
     } catch (err) { fail(err); }
     return this.ready ? this.sessionIds.at(-1) : undefined;
   }
 
   send(text) {
-    if (!this.ready) { this.pendingSends.push(text); return; }
+    if (!this.ready || this.compacting || this.pendingCompact != null) { this.pendingSends.push(text); return; }
+    if (this.cleared) {
+      this.cleared = false;
+      this.emit('firstInput');
+    }
     const flat = text.length > 2000 ? text.slice(0, 2000) + ' …[truncated]' : text;
     this.pushLine(`> ${flat}`);
     this.status = 'running';
     this.session.send(text);
     this.emit('update');
+  }
+
+  compact(focus = '') {
+    if (!this.session?.compact || !this.ready) return this.unsupported('compact right now');
+    if (this.handoffFile || this.escalating || this.compacting || this.pendingCompact != null)
+      return this.unsupported('start another context operation');
+    if (focus && !this.adapter.capabilities.compactFocus) return this.unsupported('compact with focus instructions');
+    if (this.status === 'running') {
+      this.pendingCompact = focus;
+      this.pushLine('[skylla] /compact queued for the end of this turn');
+      return;
+    }
+    this.compacting = true;
+    this.status = 'running';
+    this.pushLine('[skylla] compacting in place…');
+    this.session.compact(focus);
+  }
+
+  // A later /clear supersedes an in-flight handoff or effort restart.
+  replaceSession(start) {
+    if (!this.active) return start();
+    this.afterExit = start;
+    this.terminate();
+  }
+
+  clear() {
+    this.pendingSends = [];
+    this.handoffFile = this.swapTo = this.lastReport = null;
+    this.recyclePending = false;
+    this.snoozeUntilPct = 0;
+    this.cleared = true;
+    this.replaceSession(() => {
+      this.lines = [];
+      this.contextTokens = 0;
+      this.pushLine('[skylla] context cleared · awaiting input');
+      this.start();
+    });
   }
 
   pushLine(line) {
@@ -217,14 +278,11 @@ export class Worker extends EventEmitter {
 
   restartForEffort() {
     this.effortRestartPending = false;
-    this.once('exit', () => {
+    this.replaceSession(() => {
       try { this.resume(); this.pushLine(`[skylla] now at effort ${this.effort} (conversation kept)`); }
       catch (e) { this.pushLine(`[skylla] effort change failed: ${e.message}`); }
       this.emit('update');
     });
-    this.ready = false;
-    this.status = 'idle';
-    this.session.kill();
   }
 
   setModel(model) {
@@ -242,12 +300,19 @@ export class Worker extends EventEmitter {
   }
 
   interrupt() {
+    this.pendingCompact = null;
     if (this.active && !this.ready) return this.kill();
     this.session?.interrupt();
   }
 
   kill() {
+    this.afterExit = null;
+    this.terminate();
+  }
+
+  terminate() {
     if (!this.active) return;
+    if (this.status === 'killed') return;
     this.ready = false;
     this.status = 'killed';
     this.pendingSends = [];

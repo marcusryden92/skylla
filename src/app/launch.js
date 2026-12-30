@@ -95,6 +95,7 @@ export function resumeRun(m, { keepMode = false } = {}) {
     if (mw.retired) { state.retired.push(mw); continue; } // keep cost, no panel
     const w = newWorker({ name: mw.name, model: mw.model, cwd: mw.cwd ?? state.cwd, color: mw.color });
     w.effort = mw.effort;
+    w.cleared = !!mw.cleared;
     w.cost = mw.cost ?? 0;
     w.generation = mw.generation ?? 1;
     w.sessionIds = mw.sessions ?? [];
@@ -114,11 +115,14 @@ export function resumeRun(m, { keepMode = false } = {}) {
   o.cost = m.orchestrator?.cost ?? 0;
   o.sessionIds = m.orchestrator?.sessions ?? [];
   o.effort = m.orchestrator?.effort;
+  o.cleared = !!m.orchestrator?.cleared;
   o.generation = m.orchestrator.generation ?? o.sessionIds.length;
   ctx.weeklyCounted = totalCost(); // rehydrated spend is already in the weekly tally
   const liveOrch = o.sessionIds.length && liveHost(o.name);
   if (liveOrch) {
     o.attach(liveOrch); // still running warm in its host: nothing to replay
+  } else if (o.cleared) {
+    o.resume(); // an empty orchestrator waits for user input, even after a restart
   } else if (o.sessionIds.length) {
     o.resume('[system] skylla was restarted and this run resumed. Workers are reattached but idle; any that died mid-task did not finish. Re-sync: review state, @@SEND continuation prompts to workers that should proceed, respawn from handoffs if a session is broken, or wrap up.');
   } else {

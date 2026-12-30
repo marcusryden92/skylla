@@ -32,13 +32,14 @@ export class ClaudeSession extends EventEmitter {
   pushLine(line) { this.emit('line', line); }
   kill() { this.transport.kill(); }
 
-  open({ id, meta }) {
+  open({ id, meta, cleared }) {
     if (meta) {
       this.procCostUnknown = true;
       this.effectiveMode = this.permissionMode;
       this.transport.attach(meta);
     } else {
-      const resume = !!id;
+      // A fresh idle CLI has no transcript until the first prompt.
+      const resume = !!id && !cleared;
       id ??= randomUUID();
       this.launch([resume ? '--resume' : '--session-id', id]);
       this.effectiveMode = 'acceptEdits';
@@ -84,6 +85,12 @@ export class ClaudeSession extends EventEmitter {
     this.transport.write(JSON.stringify(msg) + '\n');
   }
 
+  compact(focus) {
+    this.compacting = true;
+    this.sawBoundary = false;
+    this.send(focus ? '/compact ' + focus : '/compact');
+  }
+
   onData(chunk) {
     this.buf += this.decoder.write(chunk);
     let idx;
@@ -101,13 +108,16 @@ export class ClaudeSession extends EventEmitter {
     this.emit('activity'); // any stream event counts as liveness
     if (ev.type === 'system' && ev.subtype === 'init') {
       this.model = ev.model ?? this.model;
+    } else if (ev.type === 'system' && ev.subtype === 'compact_boundary') {
+      this.sawBoundary = true;
+      this.emit('compacted');
     } else if (ev.type === 'assistant') {
       const msg = ev.message;
       if (msg?.usage) this.emit('context', usageTokens(msg.usage));
       for (const block of msg?.content ?? []) {
         if (block.type === 'text' && block.text) {
           for (const l of block.text.split('\n')) this.pushLine(l);
-          this.emit('text', block.text);
+          if (!this.compacting) this.emit('text', block.text);
         } else if (block.type === 'tool_use') {
           if (block.name === 'AskUserQuestion') for (const l of questionLines(block.input)) this.pushLine(l);
           else this.pushLine(`[${block.name}] ${summarizeInput(block.input, this.cwd)}`);
@@ -177,7 +187,11 @@ export class ClaudeSession extends EventEmitter {
         this.procCost = ev.total_cost_usd;
         this.emit('usage', { costDelta: delta });
       }
-      this.emit('result', { failed: !!ev.is_error });
+      const compact = !!this.compacting;
+      this.compacting = false;
+      if (compact && !this.sawBoundary)
+        this.pushLine('[skylla] context unchanged · ' + (ev.result || 'Claude did not confirm compaction'));
+      this.emit('result', { failed: !!ev.is_error, compact });
     }
     this.emit('update');
   }

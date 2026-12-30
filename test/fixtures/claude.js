@@ -21,6 +21,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   if (message.type !== 'user') continue;
   const text = message.message.content[0].text;
+  if (text.startsWith('/compact')) {
+    if (text !== '/compact empty') emit({ type: 'system', subtype: 'compact_boundary' });
+    emit({ type: 'result', total_cost_usd: cost, result: 'Not enough messages to compact.' });
+    continue;
+  }
   if (text === 'controls') {
     for (const [request_id, tool_name, input] of [
       ['cmd', 'Bash', { command: 'echo example' }],
