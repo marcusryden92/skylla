@@ -46,6 +46,7 @@ export function initContext(cli, { runId, runDir, budget, startIdle, entry, prov
     task: cli.task,
     orchModel: cli.orchModel, // 'auto' or a pinned alias
     orchRung: 0,              // position on ORCH_LADDER while orchModel is 'auto'
+    providerModels: null,
     guardsFile: undefined,    // worker deny rules for the current run
     weeklyCounted: 0,         // run total already counted into the week
     // UI hooks, replaced by whichever UI starts
@@ -100,6 +101,12 @@ export const sessionByName = name => (name === 'orch' ? state.orchestrator : sta
 // feed enforcement feedback back to the orchestrator
 export function sysToOrch(text) {
   state.orchestrator?.send(`[system] ${text}`);
+}
+
+export function rejectDirective(text) {
+  if (state.provider === 'claude') return sysToOrch(text);
+  state.orchestrator?.pushLine('[skylla] ' + text);
+  rerender();
 }
 
 // weekly usage tally (API-equivalent $, persisted across runs: util/weekly.js)

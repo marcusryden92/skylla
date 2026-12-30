@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { getProvider } from './providers/index.js';
 
 // Panel colors cycle; a worker keeps its color across recycles (continuity).
@@ -83,6 +84,14 @@ export class Worker extends EventEmitter {
       runDir: this.runDir,
       disallowedTools: this.disallowedTools,
       getBudget: this.getBudget, checkTurn: model => this.checkTurn?.(this, model),
+      isHandoff: text => this.handoffPrompt === text,
+      writeHandoff: content => {
+        if (!this.handoffFile || this.handoffWritten || typeof content !== 'string' || !content.trim() ||
+            Buffer.byteLength(content) > 24_000 || this.session !== session) return false;
+        writeFileSync(this.handoffFile, content, { flag: 'wx', mode: 0o600 });
+        this.handoffWritten = true;
+        return true;
+      },
     });
     this.status = 'running';
     this.startedAt = this.lastActivity = meta?.startedAt ?? Date.now();
@@ -198,6 +207,7 @@ export class Worker extends EventEmitter {
       this.status = 'idle';
       this.compacting = false;
       this.pushLine('[skylla] ' + reason);
+      this.emit('turnBlocked');
       this.emit('update');
     });
     listen('progress', fragment => {

@@ -58,7 +58,7 @@ wire_api="responses"
     capture,
   ]);
   const request = JSON.stringify(JSON.parse(body));
-  for (const tool of ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask'])
+  for (const tool of ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask', 'skylla_handoff'])
     assert.ok(request.includes(tool), 'Missing tool ' + tool);
   for (const name of ['spawn_agent', 'exec_command', 'shell_command', 'apply_patch', 'write_stdin'])
     assert.ok(!request.includes(name), 'Unexpected native tool ' + name);

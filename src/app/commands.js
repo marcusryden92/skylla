@@ -8,6 +8,7 @@ import { formatSpend, runSessions, spendStatus } from '../util/spend.js';
 import { requestHandoff, killWorker } from './workers.js';
 import { currentOrchModel, escalateOrch, cancelHandoff } from './orch.js';
 import { setBudget, setPermMode, swapModel } from './settings.js';
+import { codexModels } from './codex-controls.js';
 
 // "@w1 msg" or "@<session-id prefix> msg" routes to that worker; default orchestrator.
 // "/model <alias>" (routable with @) swaps that session's model via handoff-recycle.
@@ -38,7 +39,7 @@ export function handleUserInput(text, requestId) {
     return rerender();
   }
   const mm = text.match(/^\/model\s+(\S+)\s*$/);
-  if (mm) return swapModel(target, mm[1].toLowerCase());
+  if (mm) return swapModel(target, target?.provider === 'openai' ? mm[1] : mm[1].toLowerCase());
   if (/^\/approve\s*$/.test(text)) {
     if (!state.pendingPlan) state.orchestrator?.pushLine('[skylla] no plan pending approval');
     else {
@@ -102,6 +103,14 @@ export function handleUserInput(text, requestId) {
   }
   const ef = text.match(/^\/effort(?:\s+(\S+))?\s*$/);
   if (ef) {
+    if (target.provider === 'openai') {
+      const efforts = codexModels(target).find(m => m.id === target.model)?.efforts ?? [];
+      if (ef[1] && efforts.includes(ef[1]) && target.setEffort(ef[1])) {
+        target.pushLine(`[skylla] effort ${ef[1]} applies to the next Codex turn`);
+        saveManifest();
+      } else target.pushLine(`[skylla] effort ${target.effort ?? 'default'}. Available: ${efforts.join(', ') || 'unavailable'}`);
+      return rerender();
+    }
     const level = ef[1]?.toLowerCase();
     if (!['low', 'medium', 'high', 'xhigh', 'max'].includes(level)) {
       target.pushLine(`[skylla] effort is ${target.effort ?? 'default'}. Use /effort low | medium | high | xhigh | max`);
@@ -159,6 +168,10 @@ export function handleUserInput(text, requestId) {
   // /handoff is the canonical name; /recycle and /pipe are aliases.
   const rc = text.match(/^\/(?:handoff|recycle|pipe)(?:\s+(\S+))?\s*$/i);
   if (rc) {
+    if (target?.provider === 'openai') {
+      if (rc[1]) return swapModel(target, rc[1], { fresh: true });
+      return requestHandoff(target, 'User requested a fresh context.');
+    }
     // /recycle fable == /model fable; same-model /recycle falls through to a plain refresh
     if (rc[1] && modelAlias(target.model) !== rc[1].toLowerCase())
       return swapModel(target, rc[1].toLowerCase(), { fresh: true });
@@ -174,6 +187,10 @@ export function handleUserInput(text, requestId) {
     }
     killWorker(target);
     return;
+  }
+  if (target?.provider === 'openai' && /^\/[a-z][\w-]*(?:\s|$)/i.test(text)) {
+    target.pushLine('[skylla] Unsupported Codex command: ' + text.split(/\s/)[0]);
+    return rerender();
   }
   // Plain-language handoff ("hand off to a fresh agent", "replace yourself"):
   // the wording is only a hint, never a trigger - a message that merely mentions

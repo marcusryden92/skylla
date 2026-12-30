@@ -8,6 +8,7 @@ export const PERM_MODES = { ask: 'acceptEdits', acceptedits: 'acceptEdits', auto
 export function parseArgs(argv, startCwd) {
   const a = {
     cwd: normDir(startCwd),
+    provider: null,
     task: null,
     budget: 10.0,
     budgetFromArgs: false,
@@ -25,6 +26,14 @@ export function parseArgs(argv, startCwd) {
   };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '-C') a.cwd = normDir(argv[++i]);
+    else if (argv[i] === '--provider') {
+      a.provider = argv[++i];
+      if (!['claude', 'openai'].includes(a.provider)) throw new Error('Use --provider claude or --provider openai.');
+    }
+    else if (argv[i] === '--effort') {
+      a.effort = argv[++i];
+      if (!a.effort) throw new Error('Specify a reasoning effort after --effort.');
+    }
     else if (argv[i] === '--budget') { a.budget = parseBudget(argv[++i]) ?? a.budget; a.budgetFromArgs = true; }
     else if (argv[i] === '--orch-model') a.orchModel = argv[++i];
     else if (argv[i] === '--recycle-at') a.recycleAt = parseInt(argv[++i], 10);

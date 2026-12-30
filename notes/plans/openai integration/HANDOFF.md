@@ -4,9 +4,9 @@
 
 ## Current
 
-- **Completed** — 2.3 · Resume threads and restore history.
-- **Next** — [3.0 · Run the full orchestration loop](3.0-orchestration.md). Register Codex publicly once model discovery, launch validation and worker routing are integrated.
-- **Watch for** — Codex supports cold resume only. Claim the target run before opening any processors. Keep the recovered sessions idle until new input. Live provider turns and interactive UI testing remain outstanding.
+- **Completed** — 3.0 · Run the full orchestration loop.
+- **Next** — [3.1 · Expose controls in both interfaces](3.1-interfaces.md). Publish the sanitized provider catalog and pass selections through the dashboard and Electron.
+- **Watch for** — Codex model changes use handoff and permission mode is chosen at startup. Display the exact model ID, tool restrictions and cold resume behavior. Live provider turns and interactive UI testing remain outstanding.
 
 ## History
 
@@ -90,6 +90,15 @@
 - **Verification** — `node --test test/openai-recovery.test.js` and `npm.cmd test` passed. The full suite includes 43 offline tests and two smoke tests. Verified lease contention, rejected switches during active work, pending approvals, child loss and malformed stdio. Electron shutdown was syntax-checked, with interactive verification deferred to the release matrix.
 - **Risks or blockers** — Codex selection remains private until 3.0. No warm Codex recovery. Known spend survives interrupted turns, although incomplete usage pauses new work under a finite cap.
 - **Next** — [3.0 · Run the full orchestration loop](3.0-orchestration.md). Add provider selection and resolve a Codex model before creating a run.
+
+### 3.0 · Run the full orchestration loop · 2026-12-30
+
+- **Base and commit** — `04e8497` → `Enable OpenAI orchestration and worker routing from the CLI`
+- **Changes** — Registered Codex, added `--provider`, preflight model and policy discovery, provider-aware directives, and bounded handoff transfer. The CLI defaults to Claude and resumes by saved provider.
+- **Decisions** — [CLI and controls](3.0-orchestration.md#cli-and-controls) records the supported paths. Codex starts turns in isolated sessions and cannot launch native agents, execute shell commands, or change permission mode in place. Model changes establish a fresh metering generation.
+- **Verification** — `node --test test/orchestration.test.js`, `node test/codex-policy-probe.js`, and `npm.cmd test` passed. The full suite includes 48 offline tests and two smoke tests. Both fake providers complete the same worktree scenario. The real CLI probe uses a loopback model fixture.
+- **Risks or blockers** — Dashboard controls still require provider-aware options. Live model turns and interactive TUI remain for release verification.
+- **Next** — [3.1 · Expose controls in both interfaces](3.1-interfaces.md). Add launcher and folder provider selection backed by sanitized catalogs.
 
 ## Entry template
 

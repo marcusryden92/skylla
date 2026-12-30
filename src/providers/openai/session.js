@@ -62,6 +62,12 @@ export class CodexSession extends EventEmitter {
     return quotaWindows(await this.client.request('account/rateLimits/read'));
   }
 
+  setEffort(effort) {
+    if (!this.models.find(m => m.id === this.model)?.efforts.includes(effort)) return false;
+    this.options.effort = effort;
+    return true;
+  }
+
   get permRequests() { return this.approvals.queue; }
 
   respondPermission(allow, answers, id = this.permRequests[0]?.id) {
@@ -84,6 +90,14 @@ export class CodexSession extends EventEmitter {
     this.pump();
   }
 
+  takeQueuedSends() {
+    return this.queue.splice(0).flatMap(entry => entry.text == null ? [] : [entry.text]);
+  }
+
+  dropQueuedSend(text) {
+    this.queue = this.queue.filter(entry => entry.text !== text);
+  }
+
   async pump() {
     if (this.turn || !this.queue.length || this.stopping) return;
     const { text, compact = false } = this.queue.shift();
@@ -93,7 +107,8 @@ export class CodexSession extends EventEmitter {
       this.emit('blocked', blocked);
       return;
     }
-    const turn = this.turn = { compact, items: new Set(), output: new Map(), early: [], bytes: 0 };
+    const turn = this.turn = { compact, handoff: !compact && this.options.isHandoff?.(text),
+      items: new Set(), output: new Map(), early: [], bytes: 0 };
     try {
       this.emit('running');
       if (compact) {
@@ -192,7 +207,7 @@ export class CodexSession extends EventEmitter {
       if (status === 'completed' && turn.final && !turn.compact) this.emit('text', turn.final);
       if (status !== 'completed') this.emit('line', status === 'interrupted' ? '[skylla] interrupted' : '[skylla] Codex turn failed');
       this.turn = null;
-      this.emit('result', { failed: !['completed', 'interrupted'].includes(status), status, compact: turn.compact });
+      this.emit('result', { failed: !['completed', 'interrupted'].includes(status), status, compact: turn.compact, handoff: turn.handoff });
       this.emit('update');
       this.pump();
     }
@@ -238,7 +253,15 @@ export class CodexSession extends EventEmitter {
 export const openai = {
   id: 'openai', label: 'OpenAI · Codex',
   available: () => !!resolveCodexCommand(), modes,
-  capabilities: { attach: false, resume: false, model: false, mode: false, effort: false },
+  capabilities: { attach: false, resume: false, coldResume: true, model: false, mode: false, effort: true },
+  async discover(cwd) {
+    const client = new CodexClient({ cwd });
+    try {
+      const models = await client.connect();
+      await checkConfig(client, cwd);
+      return models;
+    } finally { client.close(); }
+  },
   modelBudgetError,
   readRecovery: codexHistory,
   firstUserMessage: firstCodexMessage,

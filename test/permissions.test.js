@@ -13,6 +13,7 @@ import { serializeWorker } from '../src/util/snapshot.js';
 
 registerProvider({
   ...openai,
+  id: 'test-openai',
   createSession(opts) {
     const session = new CodexSession(opts);
     session.wire = [];
@@ -32,7 +33,7 @@ function setup(mode = 'manual') {
   const make = name => {
     const cwd = join(root, name);
     mkdirSync(cwd);
-    const worker = new Worker({ name, cwd, provider: 'openai', permissionMode: mode });
+    const worker = new Worker({ name, cwd, provider: 'test-openai', permissionMode: mode });
     worker.start();
     return worker;
   };
@@ -130,7 +131,7 @@ test('native execution and broad grants are refused under both supported policie
     const policy = policyFor(mode);
     assert.ok(policy.isolatedDynamicTools);
     assert.deepEqual(policy.environments, []);
-    assert.deepEqual(policy.dynamicTools.map(t => t.name), ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask']);
+    assert.deepEqual(policy.dynamicTools.map(t => t.name), ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask', 'skylla_handoff']);
     for (const method of ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval']) {
       request(a, 1, { command: 'harmless-stand-in', grantRoot: a.cwd }, method);
       assert.equal(a.session.wire.at(-1).result.decision, 'decline');

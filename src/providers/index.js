@@ -2,6 +2,7 @@ import { resolveClaudeCommand } from '../claude-bin.js';
 import { contextLimitFor } from '../pricing.js';
 import { readHistory, readTranscript, firstUserMessage } from '../util/transcript.js';
 import { ClaudeSession } from './claude/session.js';
+import { openai } from './openai/session.js';
 import { MODEL_ALIASES, ORCHESTRATOR_PROMPT, WORKER_PROMPT } from './claude/policy.js';
 
 const providers = new Map();
@@ -31,3 +32,4 @@ registerProvider({
   createSession: options => new ClaudeSession(options),
   readHistory, readTranscript, firstUserMessage, contextLimitFor,
 });
+registerProvider(openai);

@@ -6,6 +6,7 @@ import { state, rerender, saveManifest, sysToOrch, totalCost } from './context.j
 import { formatSpend, runSessions, spendStatus } from '../util/spend.js';
 import { requestHandoff } from './workers.js';
 import { orchSysPrompt, escalateOrch, retargetOrch } from './orch.js';
+import { chooseCodexModel, startCodexHandoff } from './codex-controls.js';
 
 export function setBudget(n) {
   if (state.provider === 'openai' && Number.isFinite(n)) {
@@ -49,7 +50,15 @@ export function setPermMode(mode) {
 // fresh (/handoff X): handoff to a new session on X - cheaper on a big context.
 export function swapModel(target, alias, { fresh = false } = {}) {
   if (!target) return;
-  if (!MODEL_ALIASES[alias]) {
+  if (target.provider === 'openai') {
+    const model = chooseCodexModel(alias, target);
+    if (model?.id === target.model && !fresh) {
+      target.pushLine(`[skylla] already on ${model.id}`);
+      return rerender();
+    }
+    return startCodexHandoff(target, `User requested ${alias}.`, alias);
+  }
+  if (!Object.hasOwn(MODEL_ALIASES, alias)) {
     target.pushLine(`[skylla] unknown model "${alias}" - use haiku | sonnet | opus | fable`);
     return rerender();
   }

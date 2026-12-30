@@ -5,8 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { claimCodexRun } from '../src/providers/openai/owner.js';
-import { registerProvider } from '../src/providers/index.js';
-import { openai } from '../src/providers/openai/session.js';
 import { ctx, initContext, prepareRunDir, state } from '../src/app/context.js';
 import { closeCodexRun, startFromLauncher } from '../src/app/launch.js';
 import { newWorker, wireWorker } from '../src/app/workers.js';
@@ -17,7 +15,6 @@ import { readManifest } from '../src/manifest.js';
 
 process.env.SKYLLA_CODEX_CLI = fileURLToPath(new URL('./fixtures/codex.js', import.meta.url));
 process.env.SKYLLA_TEST_CODEX = 'recovery';
-registerProvider(openai);
 
 function requestCount(cwd) {
   return readFileSync(join(cwd, 'wire.jsonl'), 'utf8').trim().split('\n')

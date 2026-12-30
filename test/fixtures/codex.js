@@ -2,8 +2,10 @@
 import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
 import { appendFileSync } from 'node:fs';
+import { orchestrationReply } from './orchestration.js';
 
 const scenario = process.env.SKYLLA_TEST_CODEX;
+const orchestration = scenario === 'orchestration';
 const disabled = ['shell_tool', 'multi_agent', 'multi_agent_v2', 'code_mode', 'apps', 'plugins', 'hooks'];
 for (const name of disabled) assert.equal(process.argv[process.argv.indexOf(name) - 1], '--disable');
 const threadId = 'thread-123';
@@ -42,7 +44,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     else {
       assert.equal(params.cursor, 'more');
       reply({ data: ['Model-A', 'gpt-6.3-astra', 'gpt-6-luna'].map(model => ({
-        model, isDefault: model === 'Model-A', supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
+        model, isDefault: model === (orchestration ? 'gpt-6.3-astra' : 'Model-A'), supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
       })) });
     }
   } else if (method === 'configRequirements/read') {
@@ -55,12 +57,12 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'thread/start') {
     assert.ok(['Model-A', 'gpt-6.3-astra', 'gpt-6-luna'].includes(params.model));
     assert.equal(params.cwd, process.cwd());
-    if (scenario !== 'recovery') assert.equal(params.developerInstructions, 'test role');
+    if (scenario !== 'recovery' && !orchestration) assert.equal(params.developerInstructions, 'test role');
     assert.equal(params.sandbox, 'read-only');
     assert.equal(params.ephemeral, true);
     assert.equal(params.isolatedDynamicTools, true);
     assert.deepEqual(params.environments, []);
-    assert.deepEqual(params.dynamicTools.map(t => t.name), ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask']);
+    assert.deepEqual(params.dynamicTools.map(t => t.name), ['skylla_list', 'skylla_read', 'skylla_edit', 'skylla_ask', 'skylla_handoff']);
     assert.equal(params.approvalPolicy, 'on-request');
     assert.equal(params.approvalsReviewer, 'user');
     reply({ thread: { id: threadId }, model: params.model, modelProvider: 'openai', cwd: params.cwd,
@@ -78,10 +80,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'turn/start') {
     assert.ok(!active);
     assert.equal(params.threadId, threadId);
-    assert.equal(params.effort, 'high');
+    if (!orchestration) assert.equal(params.effort, 'high');
     const text = params.input[0].text;
     active = 'turn-' + ++number;
-    const final = { type: 'agentMessage', id: 'answer', phase: 'final_answer', text: 'reply ' + text };
+    const final = { type: 'agentMessage', id: 'answer', phase: 'final_answer',
+      text: (orchestration ? orchestrationReply(text, 'gpt-6-luna') : undefined) ?? 'reply ' + text };
     const item = item => notify('item/completed', { item });
     const delta = { method: 'item/agentMessage/delta', params: { threadId, turnId: active, itemId: 'answer', delta: 'å🌲' } };
     const buf = Buffer.from(JSON.stringify(delta) + '\n');
@@ -90,7 +93,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     process.stdout.write(buf.subarray(split));
     reply({ turn: { id: active, status: 'inProgress', items: [] } });
     notify('item/completed', { threadId: 'other', item: final });
-    if (text.startsWith('metered')) {
+    if (text.startsWith('metered') || orchestration) {
       const tokens = n => ({ inputTokens: 2000 * n, cachedInputTokens: 500 * n, cacheWriteInputTokens: 250 * n,
         outputTokens: 1000 * n, reasoningOutputTokens: 700 * n, totalTokens: 3000 * n });
       const tokenUsage = { last: tokens(1), total: tokens(++total), modelContextWindow: 12_000 };
@@ -105,6 +108,16 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     if (text === 'broken wire') { console.log('not json'); continue; }
+    if (orchestration && text.startsWith('[system] Use skylla_handoff')) {
+      if (text.includes('cancel fixture')) continue;
+      if (text.includes('missing fixture')) {
+        complete('completed', [{ ...final, text: '===HANDOFF_DONE===' }]);
+        continue;
+      }
+      write({ method: 'item/tool/call', params: { threadId, turnId: active, callId: 'handoff',
+        tool: 'skylla_handoff', arguments: { content: 'Continue the fixture review' } }, id: 2 });
+      continue;
+    }
     if (text === 'fail') { item({ ...final, text: '@@SPAWN {}' }); complete('failed'); continue; }
     if (text === 'unknown') { item({ ...final, phase: null, text: '@@SPAWN {}' }); complete('completed'); continue; }
     if (text === 'tools') {
@@ -122,6 +135,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.threadId, threadId);
     reply({});
     complete('interrupted', [{ id: 'answer', type: 'agentMessage', phase: 'final_answer', text: '@@SPAWN {}' }]);
+  } else if (orchestration && id === 2) {
+    assert.equal(result.success, true);
+    complete('completed', [{ type: 'agentMessage', id: 'answer', phase: 'final_answer', text: '===HANDOFF_DONE===' }]);
   } else {
     assert.equal(id, 1);
     assert.equal(result.decision, 'decline');

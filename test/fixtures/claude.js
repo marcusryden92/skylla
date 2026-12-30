@@ -2,6 +2,7 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { orchestrationReply } from './orchestration.js';
 
 const args = process.argv.slice(2);
 const flag = key => args.includes(key) && args[args.indexOf(key) + 1];
@@ -33,7 +34,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     ]) emit({ type: 'control_request', request_id, request: { subtype: 'can_use_tool', tool_name, input } });
   }
   // Never reflect Skylla's control markers from a prompt back into the parser.
-  const reply = text.includes('===') ? 'acknowledged' : 'reply ' + text;
+  const reply = (process.env.SKYLLA_TEST_ORCHESTRATION ? orchestrationReply(text, 'sonnet') : undefined)
+    ?? (text.includes('===') ? 'acknowledged' : 'reply ' + text);
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] } });
   cost = cost === 0 ? 0.2 : cost + 0.15;
   emit({ type: 'result', total_cost_usd: cost });

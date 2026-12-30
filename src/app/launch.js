@@ -2,7 +2,7 @@
 import { readManifest, normalizeManifest } from '../manifest.js';
 import { getProvider } from '../providers/index.js';
 import { join } from 'node:path';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { MODEL_ALIASES } from '../orchestrator.js';
 import { normDir } from '../trust.js';
 import { listRuns, newRunId } from '../runs.js';
@@ -22,7 +22,7 @@ import { currentOrchModel, buildOrchestrator, startOrchestrator } from './orch.j
 //   action 'new'    -> fresh run, orchestrator on `model` (haiku|sonnet|opus|fable|auto), optional first task
 //   action 'resume' -> run `runId` in that folder, or its latest when omitted
 // budget: cap for this run; on resume it only overrides the saved one when given
-export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget, action = 'new', runId: pickRun, task: firstTask } = {}) {
+export function startFromLauncher({ dir, provider, model, effort, mode, budget: pickBudget, action = 'new', runId: pickRun, task: firstTask } = {}) {
   const nextCwd = normDir(dir || state.cwd);
   let manifest = null, resumeId = null;
   if (action === 'resume') {
@@ -34,25 +34,44 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
     try { manifest = readManifest(join(runsDir, resumeId), { resume: true }); }
     catch (e) { return { ok: false, text: `Cannot resume ${resumeId}: ${e.message}` }; }
   }
+  if (provider && manifest && provider !== manifest.provider)
+    return { ok: false, text: `This run belongs to ${manifest.provider}. Resume with its saved provider.` };
+  provider ??= manifest?.provider ?? ctx.cli.provider ?? 'claude';
+  try { getProvider(provider); }
+  catch (e) { return { ok: false, text: e.message }; }
 
   const resolvedId = resumeId ?? newRunId();
   const nextRunDir = join(nextCwd, '.skylla', 'runs', resolvedId);
-  const switchRun = (lease = null) => {
+  const switchRun = (lease = null, models = null) => {
     ctx.codexLease = lease;
-    return activateRun({ nextCwd, nextRunDir, resolvedId, manifest, mode, model, effort, pickBudget, firstTask });
+    return activateRun({ nextCwd, nextRunDir, resolvedId, manifest, mode, model, effort, pickBudget, firstTask, provider, models });
   };
-  if (state.provider === 'openai' || manifest?.provider === 'openai') {
+  if (state.provider === 'openai' || provider === 'openai') {
     return (async () => {
       if (ctx.switchingRun) return { ok: false, text: 'A run switch is already in progress.' };
       ctx.switchingRun = true;
       let lease;
       try {
-        if (manifest?.provider === 'openai') {
+        let models = null;
+        if (provider === 'openai') {
+          if (!manifest && existsSync(nextRunDir)) throw new Error('A run already uses this ID. Retry to start a new run.');
+          const launch = await validateCodexLaunch({
+            cwd: nextCwd, model: manifest?.orchestrator.model ?? model ?? 'auto',
+            effort: manifest?.orchestrator.effort ?? effort, mode: mode ?? manifest?.permMode ?? 'acceptEdits',
+            budget: pickBudget ?? parseBudget(manifest?.budget) ?? ctx.cli.budget,
+            recovery: !!manifest,
+          });
+          models = launch.models;
+          if (!manifest) {
+            model = launch.model;
+            mode ??= 'acceptEdits';
+            pickBudget ??= ctx.cli.budget;
+          }
           lease = await claimCodexRun(nextRunDir);
-          manifest = readManifest(nextRunDir, { resume: true });
+          if (manifest) manifest = readManifest(nextRunDir, { resume: true });
         }
         await closeCodexRun();
-        return switchRun(lease);
+        return switchRun(lease, models);
       } catch (e) {
         if (ctx.codexLease !== lease) lease?.close();
         return { ok: false, text: e.message };
@@ -62,7 +81,20 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
   return switchRun();
 }
 
-function activateRun({ nextCwd, nextRunDir, resolvedId, manifest, mode, model, effort, pickBudget, firstTask }) {
+export async function validateCodexLaunch({ cwd, model, effort, mode, budget, recovery }) {
+  const adapter = getProvider('openai');
+  if (!adapter.modes.includes(mode)) throw new Error('Codex supports ask and manual permission modes.');
+  if (!adapter.available()) throw new Error('Install Codex CLI and run codex login to sign in with ChatGPT.');
+  const models = await adapter.discover(cwd);
+  const choice = model === 'auto' ? models.find(m => m.isDefault) : models.find(m => m.id === model);
+  if (!choice) throw new Error(`Codex model "${model}" is unavailable for this account.`);
+  if (effort && !choice.efforts.includes(effort)) throw new Error(`Unsupported Codex reasoning effort "${effort}" for "${choice.id}".`);
+  const error = !recovery && adapter.modelBudgetError(choice.id, budget);
+  if (error) throw new Error(error);
+  return { model: choice.id, models };
+}
+
+function activateRun({ nextCwd, nextRunDir, resolvedId, manifest, mode, model, effort, pickBudget, firstTask, provider, models }) {
   for (const w of [state.orchestrator, ...state.workers]) { w?.removeAllListeners(); w?.kill(); }
   state.workers = [];
   state.retired = [];
@@ -73,7 +105,8 @@ function activateRun({ nextCwd, nextRunDir, resolvedId, manifest, mode, model, e
   state.shellLog = [];
   state.title = null;
   state.cwd = nextCwd;
-  state.provider = manifest?.provider ?? 'claude';
+  state.provider = provider;
+  ctx.providerModels = models;
   ctx.writeInstanceReg();
   loadLayout();
   if (mode) state.permMode = mode; // explicit start-screen pick; set before sessions launch
@@ -84,7 +117,8 @@ function activateRun({ nextCwd, nextRunDir, resolvedId, manifest, mode, model, e
     else if (!ctx.cli.budgetFromArgs) state.budget = parseBudget(manifest.budget) ?? state.budget;
     state.perWorkerBudget = state.budget / 2;
   } else {
-    if (model) { ctx.orchModel = model; ctx.orchRung = 0; }
+    ctx.orchModel = model ?? ctx.cli.orchModel;
+    ctx.orchRung = 0;
     if (pickBudget != null) { state.budget = pickBudget; state.perWorkerBudget = pickBudget / 2; }
   }
   state.runDir = nextRunDir;

@@ -11,11 +11,13 @@ import { parseBudget } from './util/budget.js';
 import { state, ctx, initContext, prepareRunDir, rerender } from './app/context.js';
 import { startMonitors } from './app/monitors.js';
 import { startOrchestrator } from './app/orch.js';
-import { resumeRun } from './app/launch.js';
+import { closeCodexRun, resumeRun, validateCodexLaunch } from './app/launch.js';
 import { handleUserInput } from './app/commands.js';
 import { claimCodexRun } from './providers/openai/owner.js';
 
-const cli = parseArgs(process.argv.slice(2), process.cwd());
+let cli;
+try { cli = parseArgs(process.argv.slice(2), process.cwd()); }
+catch (e) { console.error('skylla: ' + e.message); process.exit(1); }
 const runsDir = join(cli.cwd, '.skylla', 'runs');
 
 // `skylla runs`: list resumable runs (one line per run; workers are restored implicitly)
@@ -43,21 +45,38 @@ if (cli.resumeMode) {
   try { manifest = readManifest(join(runsDir, runId), { resume: true }); }
   catch (e) { console.error('skylla: cannot resume ' + runId + ': ' + e.message); process.exit(1); }
   if (!cli.budgetFromArgs) budget = parseBudget(manifest.budget) ?? budget;
+  if (cli.provider && cli.provider !== manifest.provider) {
+    console.error(`skylla: run ${runId} belongs to ${manifest.provider}. Resume with its saved provider.`);
+    process.exit(1);
+  }
 } else {
   runId = newRunId();
 }
 const runDir = join(runsDir, runId);
-initContext(cli, { runId, runDir, budget, startIdle, entry: fileURLToPath(import.meta.url), provider: manifest?.provider });
-if (manifest?.provider === 'openai') {
+const provider = manifest?.provider ?? cli.provider ?? 'claude';
+initContext(cli, { runId, runDir, budget, startIdle, entry: fileURLToPath(import.meta.url), provider });
+if (!startIdle && provider === 'openai') {
   try {
-    ctx.codexLease = await claimCodexRun(runDir);
-    manifest = readManifest(runDir, { resume: true });
-    if (!cli.budgetFromArgs) {
-      state.budget = parseBudget(manifest.budget) ?? cli.budget;
-      state.perWorkerBudget = state.budget / 2;
+    if (manifest) {
+      ctx.codexLease = await claimCodexRun(runDir);
+      manifest = readManifest(runDir, { resume: true });
+      if (!cli.budgetFromArgs) {
+        state.budget = parseBudget(manifest.budget) ?? cli.budget;
+        state.perWorkerBudget = state.budget / 2;
+      }
+    } else if (existsSync(runDir)) {
+      throw new Error('A run already uses this ID. Retry to start a new run.');
     }
+    const mode = (cli.permModeFromArgs ? cli.permMode : manifest?.permMode) ?? cli.permMode;
+    const launch = await validateCodexLaunch({
+      cwd: cli.cwd, model: manifest?.orchestrator.model ?? cli.orchModel,
+      effort: manifest?.orchestrator.effort ?? cli.effort, budget: state.budget, mode, recovery: !!manifest,
+    });
+    ctx.providerModels = launch.models;
+    ctx.orchModel = launch.model;
+    ctx.codexLease ??= await claimCodexRun(runDir);
   } catch (e) {
-    console.error('skylla: cannot resume ' + runId + ': ' + e.message);
+    console.error('skylla: cannot open Codex run: ' + e.message);
     process.exit(1);
   }
 }
@@ -71,12 +90,17 @@ if (cli.useTui) {
   const view = () => React.createElement(App, { state, onSubmit: handleUserInput });
   const app = render(view());
   ctx.rerender = () => app.rerender(view());
+  if (provider === 'openai') app.waitUntilExit().then(async () => {
+    ctx.rerender = () => {};
+    try { await closeCodexRun({ cancel: true }); }
+    catch (e) { console.error('skylla: ' + e.message); process.exitCode = 1; }
+  });
 } else {
   const { startDashboard } = await import('./app/dashboard.js');
   await startDashboard();
 }
 setInterval(rerender, 1000).unref();
 if (manifest) resumeRun(manifest);
-else if (!startIdle) startOrchestrator();
+else if (!startIdle) startOrchestrator(cli.effort);
 startMonitors();
 // else: start screen - the UI calls startFromLauncher()

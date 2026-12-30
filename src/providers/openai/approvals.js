@@ -52,6 +52,12 @@ export class CodexApprovals {
       req.tool = 'AskUserQuestion';
       req.input = { questions: qs.map(({ id, header, question, options }) => ({ id, header, question, options })) };
       req.detail = qs.map(q => q.question).join(' / ');
+    } else if (method === dynamic && p.tool === 'skylla_handoff') {
+      try {
+        if (!s.turn.handoff || !s.options.writeHandoff?.(p.arguments?.content)) return reject();
+        s.client.write({ id, ...answer('Handoff saved') });
+        return;
+      } catch { return reject(); }
     } else if (method === dynamic && p.tool === 'skylla_edit') {
       try { req.apply = prepareEdit(s.options.cwd, p.arguments); } catch { return reject(); }
       req.tool = 'Edit';

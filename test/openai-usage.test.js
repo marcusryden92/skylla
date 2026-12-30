@@ -4,9 +4,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { openai } from '../src/providers/openai/session.js';
 import { meterUsage } from '../src/providers/openai/usage.js';
-import { registerProvider } from '../src/providers/index.js';
 import { readManifest } from '../src/manifest.js';
 import { parseArgs } from '../src/util/args.js';
 import { buildReport } from '../src/util/report.js';
@@ -16,7 +14,6 @@ import { killWorker, newWorker, wireWorker } from '../src/app/workers.js';
 import { startMonitors } from '../src/app/monitors.js';
 
 process.env.SKYLLA_CODEX_CLI = fileURLToPath(new URL('./fixtures/codex.js', import.meta.url));
-registerProvider(openai);
 
 function run(budget) {
   const cwd = project();

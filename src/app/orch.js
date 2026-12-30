@@ -2,14 +2,17 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from '../worker.js';
-import { ORCHESTRATOR_PROMPT, MODEL_ALIASES, parseDirectives } from '../orchestrator.js';
+import { ORCHESTRATOR_PROMPT, MODEL_ALIASES, parseDirectives, codexOrchestratorPrompt } from '../orchestrator.js';
 import { ORCH_LADDER, modelAlias } from '../util/models.js';
 import { buildReport } from '../util/report.js';
-import { state, ctx, rerender, saveManifest, sysToOrch, checkOpenAiTurn } from './context.js';
+import { state, ctx, rerender, saveManifest, sysToOrch, checkOpenAiTurn, rejectDirective } from './context.js';
 import { applyRateLimit } from './monitors.js';
 import { spawnWorker, killWorker, recordShell } from './workers.js';
+import { acceptCodexHandoff, cancelCodexHandoff, codexModels, startCodexHandoff } from './codex-controls.js';
+import { usableHandoff } from '../util/handoff.js';
 
-export const currentOrchModel = () => ctx.orchModel === 'auto' ? ORCH_LADDER[ctx.orchRung] : ctx.orchModel;
+export const currentOrchModel = () => state.provider === 'openai' ? state.orchestrator?.model ?? ctx.orchModel
+  : ctx.orchModel === 'auto' ? ORCH_LADDER[ctx.orchRung] : ctx.orchModel;
 
 // point the orchestrator's model choice at `alias`: in auto mode that moves the
 // ladder rung, a pinned model stays pinned to the new choice
@@ -26,6 +29,7 @@ export function retargetOrch(alias) {
 export function escalateOrch(reason, targetAlias, { assess = false } = {}) {
   const o = state.orchestrator;
   if (!o) return;
+  if (o.provider === 'openai') return startCodexHandoff(o, reason, targetAlias ?? o.model);
   if (o.escalating) { // already pending (e.g. an earlier one was interrupted): re-issue with the new target
     o.escalating = false;
     o.pushLine('[skylla] re-issuing pending handoff');
@@ -56,7 +60,8 @@ export function escalateOrch(reason, targetAlias, { assess = false } = {}) {
 
 // User stopped a session mid-handoff: drop the pending handoff instead of leaving it stuck.
 export function cancelHandoff(w, why) {
-  if (w === state.orchestrator) {
+  if (w.provider === 'openai') cancelCodexHandoff(w);
+  else if (w === state.orchestrator) {
     w.escalating = false;
     w.pendingModel = null;
     w.assessModel = false;
@@ -70,11 +75,11 @@ export function cancelHandoff(w, why) {
   w.pushLine(`[skylla] handoff cancelled (${why}). Ask again or use /handoff when ready.`);
 }
 
-export const orchSysPrompt = model => ORCHESTRATOR_PROMPT
+export const orchSysPrompt = model => (state.provider === 'openai' ? codexOrchestratorPrompt(model, codexModels()) : ORCHESTRATOR_PROMPT)
   + (Number.isFinite(state.budget)
     ? `\nHard caps: max ${state.maxWorkers} workers, global budget $${state.budget}, per-worker budget $${state.perWorkerBudget}.`
     : `\nHard caps: max ${state.maxWorkers} workers. The user set no budget limit (global or per-worker).`)
-  + `\nYou are currently running as: ${model}. Tier judgments above refer to this.`;
+  + `\nYou are currently running as: ${model}.`;
 
 // run report card: receipts for what each worker cost vs delivered
 function writeReport(summary) {
@@ -83,9 +88,24 @@ function writeReport(summary) {
   state.orchestrator?.pushLine(`[skylla] report written: ${file}`);
 }
 
+function completeRun(summary) {
+  const orch = state.orchestrator;
+  const retiring = state.workers.filter(w => w.status === 'killed' && w.active);
+  if (retiring.length) {
+    for (const w of retiring) w.once('exit', () => {
+      if (state.orchestrator === orch && !state.done) completeRun(summary);
+    });
+    return;
+  }
+  state.done = true;
+  writeReport(summary);
+  saveManifest();
+}
+
 // the handoff file is written: replace the session with a fresh one that reads it
 function finishHandoff(o, text) {
   const handoff = o.handoffFile;
+  if (!usableHandoff(handoff)) return cancelHandoff(o, 'handoff file missing or unusable');
   const cb = () => {
     o.escalating = false;
     o.handoffFile = null;
@@ -111,34 +131,42 @@ function finishHandoff(o, text) {
 
 // one @@DIRECTIVE from the orchestrator's reply
 function runDirective(d) {
+  if (d.provider !== undefined && d.provider !== state.provider)
+    return rejectDirective('Directive rejected: workers and sessions use the run provider.');
   if (d.kind === 'SPAWN') spawnWorker(d);
   else if (d.kind === 'SEND') {
     const w = state.workers.find(x => x.name === d.name);
-    w ? w.send(d.prompt) : sysToOrch(`SEND rejected: no worker named ${d.name}.`);
+    if (!w?.active || typeof d.prompt !== 'string' || !d.prompt.trim())
+      return rejectDirective('SEND rejected: provide a live worker name and a prompt.');
+    w.send(d.prompt);
   } else if (d.kind === 'KILL') {
     const w = state.workers.find(x => x.name === d.name);
     if (w) killWorker(w);
   } else if (d.kind === 'PLAN') {
-    state.pendingPlan = { summary: d.summary, workers: Array.isArray(d.workers) ? d.workers : [], estimate_eq: d.estimate_eq };
+    if (typeof d.summary !== 'string' || !d.summary.trim()) return rejectDirective('PLAN rejected: provide a summary.');
+    const plan = { summary: d.summary, workers: Array.isArray(d.workers) ? d.workers : [], estimate_eq: d.estimate_eq };
+    if (state.provider === 'openai' && JSON.stringify(state.pendingPlan) === JSON.stringify(plan)) return;
+    state.pendingPlan = plan;
     state.planApproved = !!ctx.cli.autoApprove;
     saveManifest();
     if (ctx.cli.autoApprove) {
       sysToOrch('Plan auto-approved (--auto-approve). Proceed.');
-    } else {
+    } else if (state.provider === 'claude') {
       sysToOrch('Plan received. The user must approve it - do NOT spawn until you get confirmation.');
     }
     rerender();
   } else if (d.kind === 'DONE') {
-    state.done = true;
-    writeReport(d.summary);
-    saveManifest();
+    if (state.done || typeof d.summary !== 'string') return;
+    completeRun(d.summary);
   } else if (d.kind === 'HANDOFF') {
-    const model = d.model && MODEL_ALIASES[String(d.model).toLowerCase()] ? String(d.model).toLowerCase() : currentOrchModel();
+    const model = state.provider === 'openai' ? d.model ?? currentOrchModel()
+      : d.model && Object.hasOwn(MODEL_ALIASES, String(d.model).toLowerCase()) ? String(d.model).toLowerCase() : currentOrchModel();
     escalateOrch(`handoff: ${d.reason ?? 'requested'}`, model);
   } else if (d.kind === 'ESCALATE') {
+    if (state.provider === 'openai') return rejectDirective('Codex has no automatic model ladder. Use @@HANDOFF with an available model.');
     escalateOrch(`self-reported: ${d.reason ?? 'unspecified'}`);
   } else {
-    sysToOrch(`Could not parse directive: ${d.raw}`);
+    rejectDirective(`Could not parse directive: ${d.raw}`);
   }
 }
 
@@ -167,16 +195,20 @@ export function buildOrchestrator(model) {
   o.on('firstInput', saveManifest);
   o.on('ready', (_, { resume }) => { if (!resume) saveManifest(); });
   o.on('update', rerender);
+  o.on('turnBlocked', () => { if (o.handoffFile) cancelCodexHandoff(o); });
   o.on('ratelimit', info => applyRateLimit(info, o));
   recordShell(o);
   o.on('text', text => {
     appendFileSync(join(orchRunDir, 'orch.log'), text + '\n---\n');
+    if (o.provider === 'openai' && o.session?.turn?.handoff)
+      return acceptCodexHandoff(o, text, () => { o.systemPrompt = orchSysPrompt(o.model); });
     if (/^===HANDOFF_DONE===\s*$/m.test(text) && o.escalating) return finishHandoff(o, text);
     for (const d of parseDirectives(text)) runDirective(d);
   });
   o.on('result', result => {
     saveManifest();
-    if (result.compact || o.pendingCompact != null) return;
+    if (result.handoff && o.handoffFile) cancelHandoff(o, 'handoff marker or summary missing');
+    if (result.handoff || result.compact || o.pendingCompact != null) return;
     // code-side escalation trigger: context pressure the model can't be trusted to notice
     if (o.contextPct != null && o.contextPct >= Math.max(state.recycleAtPct, o.snoozeUntilPct ?? 0) && !o.escalating)
       escalateOrch(`context at ${o.contextPct}%`, modelAlias(o.model) ?? currentOrchModel(), { assess: true });
@@ -187,7 +219,8 @@ export function buildOrchestrator(model) {
 
 export function startOrchestrator(effort) {
   if (ctx.task && !state.title) state.title = ctx.task.trim().split('\n')[0].slice(0, 140);
-  const o = buildOrchestrator(MODEL_ALIASES[currentOrchModel()] ?? currentOrchModel());
+  const model = currentOrchModel();
+  const o = buildOrchestrator(state.provider === 'openai' ? model : MODEL_ALIASES[model] ?? model);
   if (effort) o.effort = effort;
-  o.start(ctx.task ?? 'No initial task given. Greet the user briefly and wait for instructions.');
+  o.start(ctx.task ?? (state.provider === 'claude' ? 'No initial task given. Greet the user briefly and wait for instructions.' : undefined));
 }

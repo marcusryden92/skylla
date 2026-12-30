@@ -5,15 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from '../src/worker.js';
-import { getProvider, registerProvider } from '../src/providers/index.js';
+import { getProvider } from '../src/providers/index.js';
 import { openai, CodexSession } from '../src/providers/openai/session.js';
 import { resolveCodexCommand } from '../src/providers/openai/command.js';
 import { snapshot } from '../src/util/snapshot.js';
 
 const cli = fileURLToPath(new URL('./fixtures/codex.js', import.meta.url));
 process.env.SKYLLA_CODEX_CLI = cli;
-assert.throws(() => getProvider('openai'), /Unknown provider/); // private until launch is supported
-registerProvider(openai);
+assert.equal(getProvider('openai'), openai);
 const options = () => ({ provider: 'openai', name: 'agent', cwd: project(), model: 'auto', effort: 'high', systemPrompt: 'test role' });
 
 test('resolves a launcher with spaces without a shell and respects explicit overrides', () => {

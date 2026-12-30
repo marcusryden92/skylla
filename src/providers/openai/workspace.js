@@ -20,6 +20,7 @@ export const workspaceTools = [
     path, before: 'Unique text to replace, or empty only for new files', after: 'New text',
   }),
   tool('skylla_ask', 'Ask the user a question. Never request secrets.', { question: 'Question to display' }),
+  tool('skylla_handoff', 'Submit the current session handoff when Skylla has requested one.', { content: 'Handoff text' }),
 ];
 
 const limit = 256 * 1024;

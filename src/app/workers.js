@@ -2,17 +2,19 @@
 import { join } from 'node:path';
 import { sessionRecord } from '../manifest.js';
 import { Worker, COLORS } from '../worker.js';
-import { WORKER_PROMPT, MODEL_ALIASES } from '../orchestrator.js';
+import { WORKER_PROMPT, CODEX_WORKER_PROMPT, MODEL_ALIASES, TASK_DONE, HANDOFF_REQUEST, endsWithMarker } from '../orchestrator.js';
 import { governedModel } from '../util/models.js';
 import { addWorktree } from '../util/git.js';
-import { state, ctx, rerender, saveManifest, sysToOrch, totalCost, checkOpenAiTurn } from './context.js';
+import { state, ctx, rerender, saveManifest, sysToOrch, totalCost, checkOpenAiTurn, rejectDirective } from './context.js';
 import { formatSpend, spendStatus } from '../util/spend.js';
 import { applyRateLimit } from './monitors.js';
+import { acceptCodexHandoff, cancelCodexHandoff, chooseCodexModel, startCodexHandoff } from './codex-controls.js';
+import { usableHandoff } from '../util/handoff.js';
 
 // a worker session with this run's defaults (guards, permission mode, transport)
 export const newWorker = opts => new Worker({
   provider: state.provider,
-  systemPrompt: WORKER_PROMPT,
+  systemPrompt: state.provider === 'openai' ? CODEX_WORKER_PROMPT : WORKER_PROMPT,
   settingsFile: ctx.guardsFile,
   permissionMode: state.permMode,
   direct: ctx.cli.directMode,
@@ -25,38 +27,39 @@ export const newWorker = opts => new Worker({
 
 export function spawnWorker({ name, model, prompt, worktree }) {
   // name becomes a worktree path, branch name, and prompt-file name; model reaches the CLI argv
-  if (!/^[\w-]{1,32}$/.test(String(name ?? '')))
-    return sysToOrch(`SPAWN rejected: invalid worker name "${String(name).slice(0, 40)}" (letters, digits, - and _ only).`);
-  if (!MODEL_ALIASES[model] && !/^[a-zA-Z0-9.[\]-]{1,64}$/.test(String(model ?? '')))
-    return sysToOrch(`SPAWN rejected: invalid model "${String(model).slice(0, 40)}" - use haiku | sonnet | opus | fable.`);
+  if (typeof name !== 'string' || name.toLowerCase() === 'orch' || !/^[\w-]{1,32}$/.test(name))
+    return rejectDirective(`SPAWN rejected: invalid or reserved worker name "${String(name).slice(0, 40)}".`);
+  if (typeof model !== 'string' || (!Object.hasOwn(MODEL_ALIASES, model) && !/^[a-zA-Z0-9.[\]-]{1,64}$/.test(model)))
+    return rejectDirective(`SPAWN rejected: invalid model "${String(model).slice(0, 40)}".`);
   if (!state.planApproved)
-    return sysToOrch(`SPAWN rejected: no user-approved plan. Emit @@PLAN and wait for approval.`);
-  if (state.workers.some(w => w.name === name)) return sysToOrch(`SPAWN rejected: ${name} already exists. Use @@SEND.`);
+    return rejectDirective(`SPAWN rejected: no user-approved plan. Emit @@PLAN and wait for approval.`);
+  if (typeof prompt !== 'string' || !prompt.trim() || (worktree !== undefined && typeof worktree !== 'boolean'))
+    return rejectDirective('SPAWN rejected: provide a prompt and a boolean worktree flag.');
+  if (state.workers.some(w => w.name.toLowerCase() === name.toLowerCase())) return rejectDirective(`SPAWN rejected: ${name} already exists. Use @@SEND.`);
   if (state.workers.filter(w => w.active).length >= state.maxWorkers)
-    return sysToOrch(`SPAWN rejected: worker cap (${state.maxWorkers}) reached.`);
+    return rejectDirective(`SPAWN rejected: worker cap (${state.maxWorkers}) reached.`);
   if (totalCost() >= state.budget)
-    return sysToOrch(`SPAWN rejected: global budget $${state.budget} exhausted.`);
-  const blocked = checkOpenAiTurn(null, model);
-  if (blocked) {
-    state.orchestrator?.pushLine('[skylla] SPAWN rejected: ' + blocked);
-    return rerender();
-  }
+    return rejectDirective(`SPAWN rejected: global budget $${state.budget} exhausted.`);
+  const chosen = state.provider === 'openai' ? chooseCodexModel(model) : null;
+  const blocked = state.provider === 'openai' && !chosen
+    ? `Unavailable Codex model "${model}".` : checkOpenAiTurn(null, chosen?.id ?? model);
+  if (blocked) return rejectDirective('SPAWN rejected: ' + blocked);
 
   // advisory only: the orchestrator weighs the meters and decides; the harness
   // doesn't silently override its model choice (the human can still /model)
-  const governed = governedModel(model, state.planUsage);
+  const governed = state.provider === 'claude' ? governedModel(model, state.planUsage) : model;
   if (governed !== model)
     sysToOrch(`governor advisory: plan usage is high - ${governed} would be a cheaper fit than ${model}. Proceeding with ${model} for ${name} as requested; weigh this for future spawns.`);
 
   let workCwd = state.cwd;
   if (worktree) {
     try { workCwd = addWorktree(state.cwd, name); }
-    catch (e) { return sysToOrch(`SPAWN rejected: worktree failed: ${String(e.stderr ?? e.message).trim().slice(0, 300)}`); }
+    catch (e) { return rejectDirective(`SPAWN rejected: worktree failed: ${String(e.stderr ?? e.message).trim().slice(0, 300)}`); }
   }
 
   const w = newWorker({
     name,
-    model: MODEL_ALIASES[model] ?? model,
+    model: chosen?.id ?? (Object.hasOwn(MODEL_ALIASES, model) ? MODEL_ALIASES[model] : model),
     cwd: workCwd,
     color: COLORS[state.workers.length % COLORS.length],
   });
@@ -84,20 +87,24 @@ export function wireWorker(w) {
   w.on('ratelimit', info => applyRateLimit(info, w));
   w.on('update', rerender);
   recordShell(w);
+  w.on('turnBlocked', () => { if (w.handoffFile) cancelCodexHandoff(w); });
   w.on('text', text => {
-    if (/^===HANDOFF_DONE===\s*$/m.test(text) && w.handoffFile) return recycleNow(w);
-    if (text.includes('===HANDOFF_REQUEST===') && !w.handoffFile) {
+    const codex = w.provider === 'openai';
+    if (codex && w.session?.turn?.handoff) return acceptCodexHandoff(w, text);
+    if (!codex && /^===HANDOFF_DONE===\s*$/m.test(text) && w.handoffFile) return recycleNow(w);
+    if ((codex ? endsWithMarker(text, HANDOFF_REQUEST) : text.includes(HANDOFF_REQUEST)) && !w.handoffFile) {
       w.pushLine('[skylla] handoff requested by the session');
       return requestHandoff(w);
     }
-    if (text.includes('===TASK_DONE===')) {
+    if (codex ? endsWithMarker(text, TASK_DONE) : text.includes(TASK_DONE)) {
       if (w.recyclePending) return requestHandoff(w);
-      w.lastReport = text.replace('===TASK_DONE===', '').trim().slice(-1500);
+      w.lastReport = text.replace(TASK_DONE, '').trim().slice(-1500);
       state.orchestrator?.send(`[${w.name} report] done (cost ${formatSpend(spendStatus([w]), w.provider)}):\n${w.lastReport}\n\n[system] ${w.name} is still alive. Once you accept this result and have no follow-up for it, @@KILL it.`);
     }
   });
   w.on('result', result => {
     saveManifest();
+    if (result.handoff && w.handoffFile) cancelCodexHandoff(w);
     // budget + context guardrails, checked at turn boundaries
     if (w.provider === 'claude' && w.cost > state.perWorkerBudget) {
       sysToOrch(`${w.name} exceeded per-worker budget ($${w.cost.toFixed(2)}). It was paused; decide: @@SEND to continue deliberately, or @@KILL.`);
@@ -114,6 +121,7 @@ export function wireWorker(w) {
 }
 
 export function requestHandoff(w, userNote) {
+  if (w.provider === 'openai') return startCodexHandoff(w, userNote);
   const file = join(state.runDir, 'handoffs', `${w.name}-gen${w.generation}.md`);
   w.handoffFile = file;
   const note = userNote ? `The user asked for this handoff: "${userNote.slice(0, 500)}". Include anything in that request the next session must act on. ` : '';
@@ -121,6 +129,12 @@ export function requestHandoff(w, userNote) {
 }
 
 function recycleNow(w) {
+  if (!usableHandoff(w.handoffFile)) {
+    w.handoffFile = w.swapTo = null;
+    w.recyclePending = false;
+    w.pushLine('[skylla] Handoff file is missing or unusable. Retry /handoff.');
+    return;
+  }
   w.pushLine(`[skylla] recycling (gen ${w.generation} -> ${w.generation + 1})`);
   w.recyclePending = false;
   const handoff = w.handoffFile;
