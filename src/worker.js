@@ -11,9 +11,10 @@ let nextWorkerNum = 1;
 export class Worker extends EventEmitter {
 
   constructor({ name, model, effort, cwd, color, systemPrompt, permissionMode, settingsFile, disallowedTools,
-                direct, hostsDir, provider = 'claude', getBudget, checkTurn }) {
+                direct, hostsDir, runDir, provider = 'claude', getBudget, checkTurn }) {
     super();
     this.provider = provider;
+    this.runDir = runDir;
     this.getBudget = getBudget;
     this.checkTurn = checkTurn;
     this.adapter = getProvider(provider);
@@ -64,9 +65,10 @@ export class Worker extends EventEmitter {
   start(prompt) { return this.open({ prompt }); }
   resume(prompt) { return this.open({ prompt, resume: true }); }
   attach(meta) { return this.open({ resume: true, meta }); }
+  recover(recovery) { return this.open({ recovery }); }
 
   // Opening reserves a slot immediately. Only a ready session owns an ID and accepts input.
-  open({ prompt, resume = false, meta }) {
+  open({ prompt, resume = false, meta, recovery }) {
     if (this.active) throw new Error(`${this.name} already running`);
     const id = resume ? this.sessionIds.at(-1) : undefined;
     if (resume && !id) throw new Error(`${this.name} has no session to resume`);
@@ -78,6 +80,7 @@ export class Worker extends EventEmitter {
       permissionMode: this.permissionMode, systemPrompt: this.systemPrompt,
       generation: this.generation + (resume ? 0 : 1),
       direct: this.direct, hostsDir: this.hostsDir, settingsFile: this.settingsFile,
+      runDir: this.runDir,
       disallowedTools: this.disallowedTools,
       getBudget: this.getBudget, checkTurn: model => this.checkTurn?.(this, model),
     });
@@ -130,7 +133,7 @@ export class Worker extends EventEmitter {
       this.pushLine('[skylla] session failed: ' + err.message);
       this.pendingSends = [];
       this.status = 'error';
-      exit({ code: 1 });
+      if (this.provider !== 'openai' || !session.pid) exit({ code: 1 });
       session.kill();
     };
     listen('ready', nativeId => {
@@ -222,7 +225,7 @@ export class Worker extends EventEmitter {
     listen('exit', exit);
     listen('failure', fail);
     try {
-      const opening = session.open({ id, meta, cleared: this.cleared });
+      const opening = session.open({ id, meta, recovery, cleared: this.cleared });
       opening?.catch(fail);
     } catch (err) { fail(err); }
     return this.ready ? this.sessionIds.at(-1) : undefined;
@@ -270,6 +273,7 @@ export class Worker extends EventEmitter {
     this.recyclePending = false;
     this.snoozeUntilPct = 0;
     this.cleared = true;
+    if (this.provider === 'openai') this.historyStart = this.sessionIds.length + 1;
     this.replaceSession(() => {
       this.lines = [];
       this.contextTokens = 0;

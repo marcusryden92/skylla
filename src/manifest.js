@@ -28,12 +28,15 @@ export function normalizeManifest(raw) {
   function session(s, worker = false) {
     if (!record(s) || (Object.hasOwn(s, 'provider') && s.provider !== provider))
       throw new Error('Conflicting session provider');
-    if (worker && (!present(s.name) || !/^[\w-]{1,32}$/.test(s.name)))
+    if (worker && (!present(s.name) || !/^[\w-]{1,32}$/.test(s.name) ||
+        (provider === 'openai' && s.name === 'orch')))
       throw new Error('Invalid worker name');
     if (!Array.isArray(s.sessions) || !s.sessions.every(present) ||
         (s.model != null && !present(s.model)) || (s.cwd != null && !present(s.cwd)) ||
         (s.cost != null && (!Number.isFinite(s.cost) || s.cost < 0)) ||
-        (s.generation != null && (!Number.isInteger(s.generation) || s.generation < 0)))
+        (s.generation != null && (!Number.isInteger(s.generation) || s.generation < 0)) ||
+        (s.historyStart != null && (!Number.isSafeInteger(s.historyStart) || s.historyStart < 1 ||
+          s.historyStart > s.sessions.length + 1)))
       throw new Error('Invalid session metadata');
     if (provider === 'claude' && s.sessions.some(id => /[\\/:]/.test(id)))
       throw new Error('Invalid Claude session ID');
@@ -64,6 +67,7 @@ export function sessionRecord(w) {
     usageCheckpoint: w.usageCheckpoint,
     meteringGap: w.meteringGap,
     meteringPending: w.meteringPending || undefined,
+    historyStart: w.historyStart,
   };
 }
 

@@ -42,6 +42,8 @@ export async function startDashboard() {
   // in their hosts, the replacement reattaches, open dashboards just reconnect
   ctx.requestRestart = () => {
     if (state.launcher) return { ok: false, text: 'nothing to restart yet - start or resume a run first' };
+    if (state.provider === 'openai')
+      return { ok: false, text: 'Codex supports cold resume. Close this run and use skylla resume ' + ctx.runId + '.' };
     saveManifest();
     spawnSelf(['-C', state.cwd, 'resume', ctx.runId], {
       env: { ...process.env, SKYLLA_PORT: String(dashPort), SKYLLA_TOKEN: token },

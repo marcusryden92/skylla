@@ -15,6 +15,14 @@ export async function openTranscript(name) {
   viewer.hidden = false;
   const r = await (await fetch(api(`/transcript?name=${encodeURIComponent(name)}`))).json();
   if (!r.ok) { viewerBody.textContent = r.text; return; }
+  if (r.format === 'text') {
+    const transcript = document.createElement('pre');
+    transcript.style.whiteSpace = 'pre-wrap';
+    transcript.textContent = r.text || '(empty)';
+    viewerBody.replaceChildren(transcript);
+    viewerBody.scrollTop = viewerBody.scrollHeight;
+    return;
+  }
   const out = [];
   for (const ln of r.text.split('\n')) {
     let ev; try { ev = JSON.parse(ln); } catch { continue; }

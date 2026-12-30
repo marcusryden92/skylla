@@ -2,14 +2,18 @@
 import { readManifest, normalizeManifest } from '../manifest.js';
 import { getProvider } from '../providers/index.js';
 import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { MODEL_ALIASES } from '../orchestrator.js';
 import { normDir } from '../trust.js';
 import { listRuns, newRunId } from '../runs.js';
 import { parseBudget } from '../util/budget.js';
 import { ORCH_LADDER, modelAlias } from '../util/models.js';
 import { pidAlive, readJson } from '../util/sys.js';
+import { treeDir } from '../util/git.js';
 import { state, ctx, rerender, loadLayout, prepareRunDir, totalCost, restoreSpend } from './context.js';
 import { startMonitors } from './monitors.js';
+import { readRecovery } from '../providers/openai/recovery.js';
+import { claimCodexRun } from '../providers/openai/owner.js';
 import { newWorker, wireWorker } from './workers.js';
 import { currentOrchModel, buildOrchestrator, startOrchestrator } from './orch.js';
 
@@ -31,6 +35,34 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
     catch (e) { return { ok: false, text: `Cannot resume ${resumeId}: ${e.message}` }; }
   }
 
+  const resolvedId = resumeId ?? newRunId();
+  const nextRunDir = join(nextCwd, '.skylla', 'runs', resolvedId);
+  const switchRun = (lease = null) => {
+    ctx.codexLease = lease;
+    return activateRun({ nextCwd, nextRunDir, resolvedId, manifest, mode, model, effort, pickBudget, firstTask });
+  };
+  if (state.provider === 'openai' || manifest?.provider === 'openai') {
+    return (async () => {
+      if (ctx.switchingRun) return { ok: false, text: 'A run switch is already in progress.' };
+      ctx.switchingRun = true;
+      let lease;
+      try {
+        if (manifest?.provider === 'openai') {
+          lease = await claimCodexRun(nextRunDir);
+          manifest = readManifest(nextRunDir, { resume: true });
+        }
+        await closeCodexRun();
+        return switchRun(lease);
+      } catch (e) {
+        if (ctx.codexLease !== lease) lease?.close();
+        return { ok: false, text: e.message };
+      } finally { ctx.switchingRun = false; }
+    })();
+  }
+  return switchRun();
+}
+
+function activateRun({ nextCwd, nextRunDir, resolvedId, manifest, mode, model, effort, pickBudget, firstTask }) {
   for (const w of [state.orchestrator, ...state.workers]) { w?.removeAllListeners(); w?.kill(); }
   state.workers = [];
   state.retired = [];
@@ -46,17 +78,16 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
   loadLayout();
   if (mode) state.permMode = mode; // explicit start-screen pick; set before sessions launch
 
+  ctx.runId = resolvedId;
   if (manifest) {
-    ctx.runId = resumeId;
     if (pickBudget != null) state.budget = pickBudget;
     else if (!ctx.cli.budgetFromArgs) state.budget = parseBudget(manifest.budget) ?? state.budget;
     state.perWorkerBudget = state.budget / 2;
   } else {
     if (model) { ctx.orchModel = model; ctx.orchRung = 0; }
     if (pickBudget != null) { state.budget = pickBudget; state.perWorkerBudget = pickBudget / 2; }
-    ctx.runId = newRunId();
   }
-  state.runDir = join(state.cwd, '.skylla', 'runs', ctx.runId);
+  state.runDir = nextRunDir;
   ctx.writeInstanceReg(); // re-register with the run this window now owns
   prepareRunDir();
   state.launcher = false;
@@ -72,11 +103,49 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
   return { ok: true };
 }
 
+export async function closeCodexRun({ cancel = false } = {}) {
+  if (state.provider !== 'openai') return;
+  const sessions = [state.orchestrator, ...state.workers].filter(w => w?.active);
+  if (!cancel && sessions.some(w => w.status === 'running'))
+    throw new Error('Codex is still working. Stop or finish its active turns before switching runs.');
+  let timer;
+  try {
+    const exits = sessions.map(w => new Promise(resolve => {
+      w.once('exit', resolve);
+      w.kill();
+    }));
+    await Promise.race([
+      Promise.all(exits),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Codex has not exited. Retry after its processes close.')), 5000);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
+  ctx.codexLease?.close();
+  ctx.codexLease = null;
+}
+
 // a session host that outlived the previous skylla: its meta file, if the host pid is alive
 function liveHost(name) {
   if (ctx.cli.directMode || !getProvider(state.provider).capabilities.attach) return null;
   const meta = readJson(join(state.runDir, 'hosts', `${name}.meta.json`));
   return meta && (meta.provider ?? 'claude') === state.provider && pidAlive(meta.pid) ? meta : null;
+}
+
+function reopenCodex(w) {
+  const cwd = realpathSync(w.cwd);
+  const project = realpathSync(state.cwd);
+  if (cwd !== project && (w === state.orchestrator || cwd !== treeDir(project, w.name)))
+    throw new Error('Saved Codex workspace is outside the assigned project or worktree.');
+  const recovery = readRecovery(state.runDir, w);
+  if (!w.cleared) {
+    for (const entry of recovery.entries)
+      w.pushLine(`[${entry.role} history] ${entry.text}`);
+  }
+  w.pushLine('[skylla] Cold recovery opens a fresh Codex thread. Saved context will be included with your next message.');
+  if (recovery.interrupted || w.meteringGap)
+    w.pushLine('[skylla] Prior work was interrupted. Check the workspace before continuing.');
+  w.recover(recovery);
 }
 
 export function resumeRun(m, { keepMode = false } = {}) {
@@ -110,7 +179,7 @@ export function resumeRun(m, { keepMode = false } = {}) {
       continue;
     }
     const live = liveHost(w.name);
-    try { if (live) w.attach(live); else w.resume(); }
+    try { if (m.provider === 'openai') reopenCodex(w); else if (live) w.attach(live); else w.resume(); }
     catch (e) { w.status = 'error'; w.pushLine(`[skylla] resume failed: ${e.message}`); }
   }
   const o = buildOrchestrator(m.orchestrator?.model ?? (MODEL_ALIASES[currentOrchModel()] ?? currentOrchModel()));
@@ -121,7 +190,10 @@ export function resumeRun(m, { keepMode = false } = {}) {
   o.generation = m.orchestrator.generation ?? o.sessionIds.length;
   ctx.weeklyCounted = totalCost(); // rehydrated spend is already in the weekly tally
   const liveOrch = o.sessionIds.length && liveHost(o.name);
-  if (liveOrch) {
+  if (m.provider === 'openai') {
+    try { reopenCodex(o); }
+    catch (e) { o.status = 'error'; o.pushLine(`[skylla] resume failed: ${e.message}`); }
+  } else if (liveOrch) {
     o.attach(liveOrch); // still running warm in its host: nothing to replay
   } else if (o.cleared) {
     o.resume(); // an empty orchestrator waits for user input, even after a restart

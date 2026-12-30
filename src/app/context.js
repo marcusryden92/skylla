@@ -89,6 +89,7 @@ export function checkOpenAiTurn(w, model, budget = state.budget) {
 export function restoreSpend(w, record) {
   w.cost = record.cost ?? 0;
   w.usageCheckpoint = record.usageCheckpoint;
+  w.historyStart = record.historyStart;
   w.meteringGap = record.meteringGap ??
     (record.meteringPending ? 'A prior Codex turn ended without a confirmed usage boundary.' : undefined);
 }

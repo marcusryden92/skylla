@@ -17,6 +17,7 @@ export const newWorker = opts => new Worker({
   permissionMode: state.permMode,
   direct: ctx.cli.directMode,
   hostsDir: join(state.runDir, 'hosts'),
+  runDir: state.runDir,
   getBudget: () => state.budget,
   checkTurn: checkOpenAiTurn,
   ...opts,

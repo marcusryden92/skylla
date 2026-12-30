@@ -58,7 +58,7 @@ export function runRowHtml(r, i, cls) {
     + '<span>' + model + '</span>'
     + '<span>' + (r.replies ?? 0) + ' repl' + (r.replies === 1 ? 'y' : 'ies') + '</span>'
     + (r.workers ? '<span>' + r.workers + ' worker' + (r.workers === 1 ? '' : 's') + '</span>' : '')
-    + '<span>' + (r.cost ?? 0).toFixed(2) + 'eq</span>'
+    + '<span>' + esc(r.spendLabel ?? (r.cost ?? 0).toFixed(2) + 'eq') + '</span>'
     + '</span></div>';
 }
 

@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { basename, dirname } from 'node:path';
 import { readJson, pidAlive } from './sys.js';
 
-const PS_SCRIPT = `Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='claude.exe' OR Name='electron.exe' OR Name='cloudflared.exe'" | Select-Object ProcessId,ParentProcessId,Name,CommandLine,WorkingSetSize,@{N='Started';E={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress`;
+const PS_SCRIPT = `Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='claude.exe' OR Name='codex.exe' OR Name='electron.exe' OR Name='cloudflared.exe'" | Select-Object ProcessId,ParentProcessId,Name,CommandLine,WorkingSetSize,@{N='Started';E={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress`;
 
 // cb(rows) with the raw CIM rows, or cb(null) when the scan isn't possible.
 export function scanProcesses(cb) {
@@ -36,7 +36,7 @@ const norm = p => String(p ?? '').replace(/\//g, '\\').replace(/\\+$/, '').toLow
 
 // Turn a raw scan + the instance registry into what the dialog shows, plus the
 // set of pids the kill endpoint may act on (only ever pids from this report).
-export function buildProcReport({ procs, scanOk, instances, self, attachedHostPids, attachedNames, directPids }) {
+export function buildProcReport({ procs, scanOk, instances, self, attachedHostPids, attachedNames, directPids, codexChildren = [] }) {
   const rows = (procs ?? []).map(p => ({
     pid: p.ProcessId, ppid: p.ParentProcessId, name: String(p.Name ?? '').toLowerCase(),
     cmd: String(p.CommandLine ?? ''), mem: p.WorkingSetSize ?? 0, started: p.Started ?? null,
@@ -109,8 +109,12 @@ export function buildProcReport({ procs, scanOk, instances, self, attachedHostPi
   }
 
   // dashboard (electron) windows, tunnels, unregistered backends
-  const extras = [];
+  const extras = codexChildren.map(({ pid, name }) => {
+    const r = byPid.get(pid);
+    return { pid, kind: `Codex · ${name} (this run)`, mem: r?.mem ?? 0, started: r?.started ?? null, attached: true };
+  });
   for (const r of rows) {
+    if (r.name === 'codex.exe' || /[\\/]codex(?:\.js)?["\s]/i.test(r.cmd)) continue;
     let x = null;
     if (r.name === 'electron.exe' && /electron-main\.cjs/i.test(r.cmd) && !/--type=/.test(r.cmd)) {
       const port = r.cmd.match(/127\.0\.0\.1:(\d+)/)?.[1] ?? null;

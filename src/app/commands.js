@@ -12,6 +12,7 @@ import { setBudget, setPermMode, swapModel } from './settings.js';
 // "@w1 msg" or "@<session-id prefix> msg" routes to that worker; default orchestrator.
 // "/model <alias>" (routable with @) swaps that session's model via handoff-recycle.
 export function handleUserInput(text, requestId) {
+  if (ctx.switchingRun) return;
   text = text.trim();
   if (!text) return;
   if (state.launcher) {

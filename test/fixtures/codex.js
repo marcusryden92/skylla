@@ -55,7 +55,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'thread/start') {
     assert.ok(['Model-A', 'gpt-6.3-astra', 'gpt-6-luna'].includes(params.model));
     assert.equal(params.cwd, process.cwd());
-    assert.equal(params.developerInstructions, 'test role');
+    if (scenario !== 'recovery') assert.equal(params.developerInstructions, 'test role');
     assert.equal(params.sandbox, 'read-only');
     assert.equal(params.ephemeral, true);
     assert.equal(params.isolatedDynamicTools, true);
@@ -98,7 +98,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       notify('thread/tokenUsage/updated', { tokenUsage });
       notify('thread/tokenUsage/updated', { tokenUsage });
     }
-    if (text === 'hold') continue;
+    if (text === 'hold' || text === 'lost child') continue;
+    if (text === 'approval') {
+      write({ method: 'item/tool/call', params: { threadId, turnId: active, callId: 'ask', tool: 'skylla_ask',
+        arguments: { question: 'Continue?' } }, id: 1 });
+      continue;
+    }
+    if (text === 'broken wire') { console.log('not json'); continue; }
     if (text === 'fail') { item({ ...final, text: '@@SPAWN {}' }); complete('failed'); continue; }
     if (text === 'unknown') { item({ ...final, phase: null, text: '@@SPAWN {}' }); complete('completed'); continue; }
     if (text === 'tools') {

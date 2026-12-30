@@ -3,15 +3,17 @@ import { StringDecoder } from 'node:string_decoder';
 import { ProcessTransport } from '../transport.js';
 import { policyArgs } from './policy.js';
 import { resolveCodexCommand } from './command.js';
+import { trackCodexChild } from './owner.js';
 
 const MAX_LINE = 8 * 1024 * 1024;
 
 // One stdio connection. Request IDs in the two directions are independent.
 export class CodexClient extends EventEmitter {
-  constructor({ cwd, timeout = 30_000 }) {
+  constructor({ cwd, runDir, timeout = 30_000 }) {
     super();
     this.transport = new ProcessTransport({ direct: true, cwd });
     this.timeout = timeout;
+    this.runDir = runDir;
     this.decoder = new StringDecoder('utf8');
     this.buffer = '';
     this.pending = new Map();
@@ -34,6 +36,7 @@ export class CodexClient extends EventEmitter {
       bin: command.bin, args: [...command.args, 'app-server', '--forced-login-method', 'chatgpt', ...policyArgs],
       env: process.env,
     });
+    if (this.runDir) trackCodexChild(this.runDir, this);
     const hello = await this.request('initialize', {
       clientInfo: { name: 'skylla', title: 'Skylla', version: '0.1.0' },
       capabilities: { experimentalApi: true }, // isolatedDynamicTools must be explicitly confirmed

@@ -13,6 +13,7 @@ import { startMonitors } from './app/monitors.js';
 import { startOrchestrator } from './app/orch.js';
 import { resumeRun } from './app/launch.js';
 import { handleUserInput } from './app/commands.js';
+import { claimCodexRun } from './providers/openai/owner.js';
 
 const cli = parseArgs(process.argv.slice(2), process.cwd());
 const runsDir = join(cli.cwd, '.skylla', 'runs');
@@ -23,7 +24,7 @@ if (cli.task === 'runs') {
   if (!list.length) { console.log(`no runs in ${runsDir}`); process.exit(0); }
   list.forEach((r, i) => {
     const model = r.provider === 'claude' ? String(r.orch).replace('claude-', '').replace(/-[0-9].*$/, '') : r.orch;
-    console.log(`${r.id}  ${r.cost.toFixed(2)}eq  ${r.provider ?? 'unknown'}  orch:${model}  replies:${r.replies}  ${r.title.slice(0, 70)}${i === 0 ? '  <- most recent (default for resume)' : ''}`);
+    console.log(`${r.id}  ${r.spendLabel}  ${r.provider ?? 'unknown'}  orch:${model}  replies:${r.replies}  ${r.title.slice(0, 70)}${i === 0 ? '  <- most recent (default for resume)' : ''}`);
   });
   process.exit(0);
 }
@@ -45,7 +46,21 @@ if (cli.resumeMode) {
 } else {
   runId = newRunId();
 }
-initContext(cli, { runId, runDir: join(runsDir, runId), budget, startIdle, entry: fileURLToPath(import.meta.url) });
+const runDir = join(runsDir, runId);
+initContext(cli, { runId, runDir, budget, startIdle, entry: fileURLToPath(import.meta.url), provider: manifest?.provider });
+if (manifest?.provider === 'openai') {
+  try {
+    ctx.codexLease = await claimCodexRun(runDir);
+    manifest = readManifest(runDir, { resume: true });
+    if (!cli.budgetFromArgs) {
+      state.budget = parseBudget(manifest.budget) ?? cli.budget;
+      state.perWorkerBudget = state.budget / 2;
+    }
+  } catch (e) {
+    console.error('skylla: cannot resume ' + runId + ': ' + e.message);
+    process.exit(1);
+  }
+}
 if (!startIdle) prepareRunDir();
 
 // --- UI: Electron window (default) or terminal via --tui ---

@@ -9,7 +9,7 @@ import { scanProcesses, buildProcReport, killTree } from '../util/procs.js';
 import { branchDiff, mergeBranch, discardBranch, gitGraph } from '../util/git.js';
 import { state, ctx, layoutFile, saveManifest, sessionByName, sysToOrch } from './context.js';
 import { handleUserInput } from './commands.js';
-import { startFromLauncher } from './launch.js';
+import { closeCodexRun, startFromLauncher } from './launch.js';
 
 // another skylla process, detached from this one (new window, /restart replacement)
 export function spawnSelf(args, opts = {}) {
@@ -17,7 +17,8 @@ export function spawnSelf(args, opts = {}) {
 }
 
 // pids the Procs dialog may kill: only ever what the latest scan reported
-let killablePids = new Set();
+let killablePids = new Map();
+const processIdentity = row => row?.Started ? JSON.stringify([row.Started, row.Name, row.ParentProcessId, row.CommandLine]) : null;
 
 export const handlers = {
   onInput: handleUserInput,
@@ -34,18 +35,32 @@ export const handlers = {
       attachedHostPids: new Set(sessions.map(w => w.hostPid).filter(Boolean)),
       attachedNames: new Set(sessions.filter(w => w.active).map(w => w.name)),
       directPids: new Set(sessions.map(w => (w.direct && w.pid) || null).filter(Boolean)),
+      codexChildren: sessions.filter(w => w.provider === 'openai' && w.pid).map(w => ({ pid: w.pid, name: w.name })),
     });
-    killablePids = killable;
+    killablePids = new Map((procs ?? []).filter(row => killable.has(row.ProcessId) && processIdentity(row))
+      .map(row => [row.ProcessId, processIdentity(row)]));
     cb(report);
   }),
   onProcKill: (pid, cb) => {
-    if (!killablePids.has(pid) || pid === process.pid)
+    const identity = killablePids.get(pid);
+    if (!identity || pid === process.pid)
       return cb({ ok: false, text: `pid ${pid} is not in the last scan - refresh and retry` });
-    killTree(pid, cb);
+    scanProcesses(procs => {
+      if (processIdentity(procs?.find(row => row.ProcessId === pid)) !== identity ||
+          [state.orchestrator, ...state.workers].some(w => w?.pid === pid || w?.hostPid === pid))
+        return cb({ ok: false, text: 'Process ownership changed. Refresh and retry.' });
+      killTree(pid, cb);
+    });
   },
   // folder tab ✕: sessions stay in their hosts; the 'exit' handler drops the registry file
-  onQuit: () => {
-    saveManifest(); // no-op on the start screen
+  onQuit: async ({ electron = false } = {}) => {
+    if (electron && state.provider !== 'openai') return { ok: true };
+    if (state.provider === 'openai') {
+      if (ctx.switchingRun) return { ok: false, text: 'A run switch is in progress.' };
+      ctx.switchingRun = true;
+      try { await closeCodexRun({ cancel: true }); }
+      catch (e) { ctx.switchingRun = false; return { ok: false, text: e.message }; }
+    } else saveManifest(); // no-op on the start screen
     setTimeout(() => process.exit(0), 150); // let the HTTP response flush first
     return { ok: true };
   },
@@ -91,8 +106,10 @@ export const handlers = {
   onTranscript: name => {
     const w = sessionByName(name);
     if (!w) return { ok: false, text: 'unknown session' };
-    const text = w.adapter.readTranscript?.(w.cwd, w.sessionIds) ?? null;
-    return text === null ? { ok: false, text: 'transcript file not found' } : { ok: true, text };
+    const text = w.provider === 'openai'
+      ? w.adapter.readRecovery(state.runDir, w) : w.adapter.readTranscript?.(w.cwd, w.sessionIds) ?? null;
+    return text === null ? { ok: false, text: 'transcript file not found' }
+      : { ok: true, text, format: w.provider === 'openai' ? 'text' : 'jsonl' };
   },
   onLayout: tree => {
     state.layout = tree;

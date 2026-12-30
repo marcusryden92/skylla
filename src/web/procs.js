@@ -90,7 +90,7 @@ function renderReport(r) {
         detail: x.cmd ?? '',
         status: x.stale ? 'backend gone' : null, statusCls: 'st-stale',
         pid: x.pid, mem: mb(x.mem), started: x.started,
-        kill: mine ? null : x.kind,
+        kill: mine || x.attached ? null : x.kind,
       }));
       if (x.stale) stalePids.push(x.pid);
     }

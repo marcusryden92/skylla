@@ -31,7 +31,7 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
   };
   const snap = () => ({ ...snapshot(state), uiVersion: uiVersion() });
 
-  const srv = createServer((req, res) => {
+  const srv = createServer(async (req, res) => {
     const u = new URL(req.url, 'http://localhost');
     // token required for ALL clients, local ones included: localhost requests can
     // come from any webpage in the user's browser (CSRF), not just our own UIs.
@@ -130,13 +130,13 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       // local only: the list carries the other instances' auth tokens
       if (!isLocal) { res.writeHead(403).end('local only'); return; }
       sendJson(res, onInstances?.() ?? []);
-    } else if (u.pathname === '/quit' && req.method === 'POST') {
+    } else if (['/quit', '/window-closed'].includes(u.pathname) && req.method === 'POST') {
       if (!isLocal) { res.writeHead(403).end('local only'); return; }
       // folder tabs close other instances from a dashboard on another port: let that
       // local origin read the reply (this endpoint only)
       const origin = req.headers.origin ?? '';
       if (/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) res.setHeader('access-control-allow-origin', origin);
-      const out = onQuit?.() ?? { ok: false, text: 'unavailable' };
+      const out = await onQuit?.({ electron: u.pathname === '/window-closed' }) ?? { ok: false, text: 'unavailable' };
       sendJson(res, out);
     } else if (u.pathname === '/trust' && req.method === 'GET') {
       const dir = u.searchParams.get('dir') ?? '';
@@ -152,11 +152,11 @@ export function startServer({ state, onInput, onOpenFolder, onUpload, onLayout, 
       });
     } else if (u.pathname === '/start' && req.method === 'POST') {
       // start screen: new run or resume, in this or another folder
-      readBody(req, res, body => {
+      readBody(req, res, async body => {
         let out = { ok: false, text: 'bad request' };
         try {
           const { dir, model, action, runId, task, effort, budget, mode } = JSON.parse(body);
-          out = onStart?.({
+          out = await onStart?.({
             dir: dir ? String(dir) : null,
             model: ['haiku', 'sonnet', 'opus', 'fable', 'auto'].includes(model) ? model : null,
             action: action === 'resume' ? 'resume' : 'new',

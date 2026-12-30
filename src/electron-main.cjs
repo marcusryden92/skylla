@@ -55,4 +55,8 @@ app.whenReady().then(() => {
   win.loadURL(url);
 });
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', async () => {
+  try { await fetch(new URL('/window-closed' + new URL(url).search, url), { method: 'POST', signal: AbortSignal.timeout(6000) }); }
+  catch { /* backend may have already closed */ }
+  app.quit();
+});

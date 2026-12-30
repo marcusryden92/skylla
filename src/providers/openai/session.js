@@ -4,6 +4,7 @@ import { checkConfig, modes, policyFor, verifyPolicy } from './policy.js';
 import { CodexClient } from './client.js';
 import { resolveCodexCommand } from './command.js';
 import { meterUsage, modelBudgetError, quotaWindows } from './usage.js';
+import { RecoveryRecord, codexHistory, firstCodexMessage, recoveryInput } from './recovery.js';
 
 // Public launch waits for metering and recovery.
 export class CodexSession extends EventEmitter {
@@ -25,7 +26,7 @@ export class CodexSession extends EventEmitter {
 
   get pid() { return this.client.pid; }
 
-  async open({ id, meta }) {
+  async open({ id, meta, recovery }) {
     if (id || meta) throw new Error('Codex recovery is not available yet');
     const { cwd, model, effort, systemPrompt } = this.options;
     const mode = this.options.permissionMode ?? 'manual';
@@ -35,7 +36,7 @@ export class CodexSession extends EventEmitter {
     const chosen = model && model !== 'auto'
       ? this.models.find(m => m.id === model) : this.models.find(m => m.isDefault);
     if (!chosen) throw new Error('Codex model unavailable. Choose a model available to this ChatGPT account.');
-    const budgetError = modelBudgetError(chosen.id, this.options.getBudget?.());
+    const budgetError = !recovery && modelBudgetError(chosen.id, this.options.getBudget?.());
     if (budgetError) throw new Error(budgetError);
     if (effort && !chosen.efforts.includes(effort)) throw new Error('Unsupported Codex reasoning effort');
     const started = await this.client.request('thread/start', {
@@ -48,9 +49,12 @@ export class CodexSession extends EventEmitter {
         started.modelProvider !== 'openai' || started.model !== chosen.id)
       throw new Error('Codex returned an unexpected model or session. No prompt was sent.');
     await verifyPolicy(this.client, started, cwd, mode);
+    if (this.stopping) return;
     this.threadId = started.thread.id;
     this.model = started.model;
     this.effectiveMode = mode;
+    this.recovery = recovery;
+    if (this.options.runDir) this.record = new RecoveryRecord(this.options.runDir, this.options, this.threadId, mode);
     this.emit('ready', this.threadId);
   }
 
@@ -99,8 +103,10 @@ export class CodexSession extends EventEmitter {
           turn.timer = setTimeout(() => this.fail(new Error('Codex compaction did not start')), this.client.timeout);
         return;
       }
+      this.record?.start(text);
+      const input = recoveryInput(this.recovery, text);
       const result = await this.client.request('turn/start', {
-        threadId: this.threadId, input: [{ type: 'text', text }],
+        threadId: this.threadId, input: [{ type: 'text', text: input }],
         effort: this.options.effort,
       });
       if (this.stopping) return;
@@ -173,6 +179,9 @@ export class CodexSession extends EventEmitter {
       if (!Array.isArray(p.turn.items)) return this.fail(new Error('Malformed Codex turn completion'));
       for (const item of p.turn.items) this.item(turn, item);
       const status = turn.cancel ? 'interrupted' : p.turn.status;
+      try { this.record?.finish(status, turn.final); }
+      catch { return this.fail(new Error('Could not save Codex recovery history')); }
+      if (!turn.compact && status === 'completed' && turn.final) this.recovery = null;
       if (!turn.metered) {
         this.emit('context', null);
         this.emit('meteringGap', 'Codex finished a turn without new token counts');
@@ -231,5 +240,7 @@ export const openai = {
   available: () => !!resolveCodexCommand(), modes,
   capabilities: { attach: false, resume: false, model: false, mode: false, effort: false },
   modelBudgetError,
+  readRecovery: codexHistory,
+  firstUserMessage: firstCodexMessage,
   createSession: options => new CodexSession(options),
 };

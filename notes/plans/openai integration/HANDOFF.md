@@ -4,9 +4,9 @@
 
 ## Current
 
-- **Completed** — 2.2 · Account for usage and budgets.
-- **Next** — [2.3 · Resume threads and restore history](2.3-recovery.md). Persist bounded context, verify ownership, and reopen isolated Codex threads idle.
-- **Watch for** — OpenAI remains private. Restore costs and interruption markers with `restoreSpend`. An interrupted turn with incomplete usage requires unlimited mode to continue. Live provider turns and interactive UI testing remain outstanding.
+- **Completed** — 2.3 · Resume threads and restore history.
+- **Next** — [3.0 · Run the full orchestration loop](3.0-orchestration.md). Register Codex publicly once model discovery, launch validation and worker routing are integrated.
+- **Watch for** — Codex supports cold resume only. Claim the target run before opening any processors. Keep the recovered sessions idle until new input. Live provider turns and interactive UI testing remain outstanding.
 
 ## History
 
@@ -81,6 +81,15 @@
 - **Verification** — `npm.cmd test` passed 37 offline tests and two smoke tests. Generated the CLI 0.180.0 schema, checked the signed-in model catalog and parsed one ChatGPT quota window. No live model prompt was sent.
 - **Risks or blockers** — Cold recovery, public model selection and live usage validation remain open. Weekly totals use the existing shared user file and are subject to concurrent file updates from separate Skylla processes.
 - **Next** — [2.3 · Resume threads and restore history](2.3-recovery.md). Persist display history and bounded recovery context independently of provider thread storage.
+
+### 2.3 · Resume threads and restore history · 2026-12-30
+
+- **Base and commit** — `93a579d` → `Recover Codex threads and display history safely`
+- **Changes** — Added local Codex journals, bounded history and cold resume, a run ownership lease and child tracking. The viewer renders Codex history as plain text. Procs shows owned Codex children and checks process identity again before a legacy kill.
+- **Decisions** — [Recovery behavior](2.3-recovery.md#recovery-behavior) records the supported path. A cold generation waits for explicit input and carries completed exchanges only. `/clear` resets the history boundary. A PID still in use blocks recovery until the prior child is confirmed gone.
+- **Verification** — `node --test test/openai-recovery.test.js` and `npm.cmd test` passed. The full suite includes 43 offline tests and two smoke tests. Verified lease contention, rejected switches during active work, pending approvals, child loss and malformed stdio. Electron shutdown was syntax-checked, with interactive verification deferred to the release matrix.
+- **Risks or blockers** — Codex selection remains private until 3.0. No warm Codex recovery. Known spend survives interrupted turns, although incomplete usage pauses new work under a finite cap.
+- **Next** — [3.0 · Run the full orchestration loop](3.0-orchestration.md). Add provider selection and resolve a Codex model before creating a run.
 
 ## Entry template
 

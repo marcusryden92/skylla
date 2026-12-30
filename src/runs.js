@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { readManifest } from './manifest.js';
 import { getProvider } from './providers/index.js';
+import { formatSpend } from './util/spend.js';
 
 // run ids are start timestamps, e.g. 2026-11-25T00-26-33
 export const newRunId = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -22,7 +23,8 @@ export function listRuns(runsDir) {
     try { m = readManifest(join(runsDir, id)); } catch { /* unreadable: still listable */ }
     let replies = [];
     try { replies = readFileSync(join(runsDir, id, 'orch.log'), 'utf8').split('\n---\n').filter(r => r.trim()); } catch { /* none yet */ }
-    const history = m.provider && !m.title && getProvider(m.provider).firstUserMessage?.(m.cwd, m.orchestrator.sessions[0]);
+    const history = m.provider && !m.title && getProvider(m.provider).firstUserMessage?.(
+      m.cwd, m.orchestrator.sessions[0], join(runsDir, id), m.orchestrator, m.permMode);
     const title = m.title || firstLine(history || '');
     out.push({
       id, provider: m.provider ?? null,
@@ -32,6 +34,10 @@ export function listRuns(runsDir) {
       replies: replies.length,
       lastActive: statSync(mf).mtimeMs, // the manifest is rewritten after every turn
       cost: m.totalCost ?? 0,
+      spendLabel: formatSpend({
+        cost: m.totalCost,
+        incomplete: [m.orchestrator, ...(m.workers ?? [])].some(w => w?.meteringGap || w?.meteringPending),
+      }, m.provider),
       orch: m.orchestrator?.model ?? '?',
       workers: (m.workers ?? []).filter(w => !w.retired).length,
     });
