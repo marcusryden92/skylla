@@ -4,10 +4,9 @@
 
 ## Current
 
-- **Completed** — 0.0 planning. The runtime still supports Claude only.
-- **Next** — [1.0 · Capture Claude behavior](1.0-claude-baseline.md). Start with a synthetic Claude stream and a legacy manifest. Run the baseline suite before moving code.
-- **Blockers** — None for offline tests. Claude was unavailable on the planning shell's PATH. A live Claude check still needs a working Claude installation.
-- **Decision to carry forward** — Use the Codex app-server with ChatGPT sign-in for OpenAI. Keep Claude as the compatibility default. Validate Windows sandbox behavior and restart safety before enabling the new provider in the UI.
+- **Completed** — 1.0 · Capture Claude behavior.
+- **Next** — [1.1 · Extract the provider interface](1.1-provider-boundary.md). Start with the transport and session boundary in `src/worker.js`.
+- **Watch for** — Legacy resume assumes approval. Reflected handoff markers can trigger duplicate recycling. Guard these paths in 1.2 and 3.0. Live Claude remains untested.
 
 ## History
 
@@ -20,6 +19,15 @@
 - **Protocol check** — Generated a temporary schema with `codex.cmd app-server generate-json-schema --out <temporary-directory>`. The stable binary lists account, model, thread, turn, approval and token-usage methods referenced in these steps. No live model prompt was sent. Presence in the schema alone does not prove runtime behavior.
 - **Risks** — Skylla currently assumes synchronous session IDs, reads Claude-specific transcripts, starts Claude usage polling unconditionally and considers resumed plans approved. Steps 1.1 through 2.3 address these assumptions.
 - **Next** — Begin 1.0 from the planning commit. Use `git log -1 --oneline -- "notes/plans/openai integration/HANDOFF.md"` to find it.
+
+### 1.0 · Capture Claude behavior · 2026-12-30
+
+- **Base and commit** — `0b1c2fe` → `Test the existing Claude session and run lifecycle`
+- **Changes** — Added four offline lifecycle tests to the default suite, a fake Claude CLI and isolated home helpers. Production code unchanged.
+- **Decisions** — Use the existing SKYLLA_CLAUDE_CLI override. Direct and hosted turns, split stream framing, reattachment, tool controls and legacy restore all run against synthetic data. The governor advises rather than downgrades automatically, and the per-worker limit warns at turn boundaries.
+- **Verification** — `npm.cmd test` passed. Repeated the legacy test four additional times after removing marker echoes from the fake.
+- **Risks or blockers** — Legacy resume assumes approval. Reflected handoff markers can trigger duplicate recycling. Guard these paths in 1.2 and 3.0. Live Claude remains untested.
+- **Next** — [1.1 · Extract the provider interface](1.1-provider-boundary.md). Start with the transport and session boundary in `src/worker.js`.
 
 ## Entry template
 
