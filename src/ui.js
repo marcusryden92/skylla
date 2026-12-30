@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Text, useStdout, useStdin, useInput } from 'ink';
 import { multiplier, resolvePricing } from './pricing.js';
+import { formatSpend, runSessions, spendStatus } from './util/spend.js';
 
 const h = React.createElement;
 
@@ -13,15 +14,15 @@ function weightOf(w) {
 }
 
 function Meter({ worker }) {
-  const p = resolvePricing(worker.model);
-  const mult = multiplier(worker.model);
+  const p = worker.provider === 'openai' ? null : resolvePricing(worker.model);
+  const mult = worker.provider === 'openai' ? '' : ` ${multiplier(worker.model).toFixed(1)}x`;
   const burn = worker.burnPerMin;
   return h(Text, { wrap: 'truncate' },
     // solid identity strip: worker color as background
     h(Text, { backgroundColor: worker.color, color: 'black', bold: true }, ` ${worker.name} `),
-    h(Text, { dimColor: true }, ` ${p?.label ?? worker.model ?? '?'} ${mult.toFixed(1)}x `),
-    h(Text, { color: 'white' }, `$${worker.cost.toFixed(2)} `),
-    h(Text, { color: worker.contextPct > 50 ? 'yellow' : 'gray' }, `ctx ${worker.contextPct}% `),
+    h(Text, { dimColor: true }, ` ${p?.label ?? worker.model ?? '?'}${mult} `),
+    h(Text, { color: 'white' }, `${formatSpend(spendStatus([worker]), worker.provider)} `),
+    h(Text, { color: worker.contextPct > 50 ? 'yellow' : 'gray' }, `ctx ${worker.contextPct == null ? 'unavailable' : worker.contextPct + '%'} `),
     h(Text, { color: burn > 1 ? 'red' : 'gray' }, burn > 0 ? `$${burn.toFixed(2)}/m ` : ''),
     h(Text, { dimColor: true }, worker.status),
   );
@@ -122,7 +123,8 @@ export function App({ state, onSubmit }) {
   const cols = Array.from({ length: nCols }, () => []);
   workers.forEach((w, i) => cols[i % nCols].push(w));
 
-  const totalCost = workers.reduce((s, w) => s + w.cost, 0) + (state.orchestrator?.cost ?? 0);
+  const spend = spendStatus(runSessions(state));
+  const week = formatSpend({ cost: state.weekUsd, incomplete: state.weekIncomplete });
   const totalBurn = workers.reduce((s, w) => s + w.burnPerMin, 0) + (state.orchestrator?.burnPerMin ?? 0);
   const running = workers.filter(w => w.status === 'running').length;
 
@@ -138,8 +140,8 @@ export function App({ state, onSubmit }) {
     ),
     h(Box, { paddingLeft: 1 },
       h(Text, { bold: true, inverse: true },
-        ` SKYLLA  run ${totalCost.toFixed(2)}eq  week ${(state.weekUsd ?? 0).toFixed(2)}eq  burn ${totalBurn.toFixed(2)}/min  workers ${running}/${n}  cap ${Number.isFinite(state.budget) ? state.budget.toFixed(0) + 'eq' : '∞'} `,
-        totalCost > state.budget * 0.8 ? ' !! NEAR BUDGET !! ' : '',
+        ` SKYLLA  run ${formatSpend(spend, state.provider)}  week ${week}  burn ${totalBurn.toFixed(2)}/min  workers ${running}/${n}  cap ${Number.isFinite(state.budget) ? state.budget.toFixed(0) + 'eq' : '∞'} `,
+        spend.cost > state.budget * 0.8 ? ' !! NEAR BUDGET !! ' : '',
         state.done ? ' DONE ' : ''
       )
     ),

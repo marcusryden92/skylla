@@ -3,18 +3,28 @@ import { MODEL_ALIASES } from '../orchestrator.js';
 import { fmtBudget } from '../util/budget.js';
 import { modelAlias, governedModel } from '../util/models.js';
 import { state, rerender, saveManifest, sysToOrch, totalCost } from './context.js';
+import { formatSpend, runSessions, spendStatus } from '../util/spend.js';
 import { requestHandoff } from './workers.js';
 import { orchSysPrompt, escalateOrch, retargetOrch } from './orch.js';
 
 export function setBudget(n) {
+  if (state.provider === 'openai' && Number.isFinite(n)) {
+    const sessions = runSessions(state);
+    const error = sessions.some(w => w.meteringGap) ? 'Run usage is incomplete. Keep the budget unlimited to continue.'
+      : sessions.filter(w => w.adapter).map(w => w.adapter.modelBudgetError?.(w.model, n)).find(Boolean);
+    if (error) {
+      state.orchestrator?.pushLine('[skylla] ' + error);
+      return rerender();
+    }
+  }
   const old = state.budget;
   state.budget = Number.isFinite(n) ? Math.max(0, Math.round(n * 100) / 100) : Infinity;
   state.perWorkerBudget = state.budget / 2;
   const o = state.orchestrator;
   if (o) {
     o.systemPrompt = orchSysPrompt(o.model); // caps line for the next launch
-    o.pushLine(`[skylla] budget ${fmtBudget(old)} -> ${fmtBudget(state.budget)} (spent ${totalCost().toFixed(2)}eq)`);
-    if (state.budget > old && !state.launcher)
+    o.pushLine(`[skylla] budget ${fmtBudget(old)} -> ${fmtBudget(state.budget)} (spent ${formatSpend(spendStatus(runSessions(state)), state.provider)})`);
+    if (state.provider === 'claude' && state.budget > old && !state.launcher)
       sysToOrch(Number.isFinite(state.budget)
         ? `The user raised the global budget to $${state.budget} (per-worker $${state.perWorkerBudget}; spent so far $${totalCost().toFixed(2)}). Spawns are possible again - re-emit any rejected @@SPAWN that is still needed.`
         : `The user removed the budget cap: there is no global or per-worker budget limit now (spent so far $${totalCost().toFixed(2)}). Spawns are possible again - re-emit any rejected @@SPAWN that is still needed.`);

@@ -4,9 +4,9 @@
 
 ## Current
 
-- **Completed** — 2.1 · Enforce permissions and guardrails.
-- **Next** — [2.2 · Account for usage and budgets](2.2-usage.md). Normalize cost and usage without sharing Claude rates or treating unknown amounts as zero.
-- **Watch for** — OpenAI remains private. Temporary threads require Skylla-managed recovery. The workspace tools support bounded text operations, without shell access. Live provider turns and interactive UI testing remain outstanding.
+- **Completed** — 2.2 · Account for usage and budgets.
+- **Next** — [2.3 · Resume threads and restore history](2.3-recovery.md). Persist bounded context, verify ownership, and reopen isolated Codex threads idle.
+- **Watch for** — OpenAI remains private. Restore costs and interruption markers with `restoreSpend`. An interrupted turn with incomplete usage requires unlimited mode to continue. Live provider turns and interactive UI testing remain outstanding.
 
 ## History
 
@@ -72,6 +72,15 @@
 - **Verification** — `npm.cmd test` passed 32 offline tests and two smoke tests. `node test/codex-policy-probe.js` passed against the installed CLI with a loopback model fixture. Both modes also opened with ChatGPT sign-in in disposable directories without sending a live model prompt.
 - **Risks or blockers** — OpenAI remains private. Temporary threads require Skylla-managed recovery. The workspace tools support bounded text operations, without shell access. Live provider turns and interactive UI testing remain outstanding.
 - **Next** — [2.2 · Account for usage and budgets](2.2-usage.md). Normalize cost and usage without sharing Claude rates or treating unknown amounts as zero.
+
+### 2.2 · Account for usage and budgets · 2026-12-30
+
+- **Base and commit** — `d6f915b` → `Separate provider usage and enforce OpenAI budget checks`
+- **Changes** — Added cumulative Codex metering, durable usage checkpoints and in-flight markers, budget checks at dispatch, and provider-scoped quota monitoring. Reports, panel labels and weekly totals retain confirmed spend when estimates are incomplete.
+- **Decisions** — [Accounting behavior](2.2-usage.md#accounting-behavior) records sources, rate assumptions and cap behavior. Active turns may overshoot together. The startup gate requires unlimited mode for an unpriced model. A cold replacement starts a fresh thread counter and preserves prior spend.
+- **Verification** — `npm.cmd test` passed 37 offline tests and two smoke tests. Generated the CLI 0.180.0 schema, checked the signed-in model catalog and parsed one ChatGPT quota window. No live model prompt was sent.
+- **Risks or blockers** — Cold recovery, public model selection and live usage validation remain open. Weekly totals use the existing shared user file and are subject to concurrent file updates from separate Skylla processes.
+- **Next** — [2.3 · Resume threads and restore history](2.3-recovery.md). Persist display history and bounded recovery context independently of provider thread storage.
 
 ## Entry template
 

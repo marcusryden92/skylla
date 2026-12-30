@@ -266,9 +266,9 @@ export function renderWorker(p, w) {
   tag.textContent = w.name;
   tag.style.background = COLOR[w.color] ?? '#8b949e';
   const modeNote = w.wantMode && w.mode && w.wantMode !== w.mode ? ` · ${MODE_LABEL[w.mode] ?? w.mode} (no ${MODE_LABEL[w.wantMode] ?? w.wantMode})` : '';
-  el.querySelector('.meta').textContent = `${w.label} ${w.mult.toFixed(1)}x gen${w.generation}${modeNote}`;
-  el.querySelector('.cost').textContent = `$${w.cost.toFixed(2)}`;
-  el.querySelector('.ctxpct').textContent = `ctx ${w.contextPct}%`;
+  el.querySelector('.meta').textContent = `${w.label}${w.mult == null ? '' : ' ' + w.mult.toFixed(1) + 'x'} gen${w.generation}${modeNote}`;
+  el.querySelector('.cost').textContent = w.spendLabel;
+  el.querySelector('.ctxpct').textContent = `ctx ${w.contextPct == null ? 'unavailable' : w.contextPct + '%'}`;
   el.querySelector('.burn').textContent = w.burn > 0 ? `$${w.burn.toFixed(2)}/m` : '';
   el.querySelector('.burn').style.color = w.burn > 1 ? '#f87171' : '';
   const st = el.querySelector('.status');
@@ -276,7 +276,7 @@ export function renderWorker(p, w) {
   st.textContent = stalled ? 'stalled' : w.status;
   st.className = `status ${stalled ? 'stalled' : w.status}`;
   const bar = el.querySelector('.ctx > div');
-  bar.style.width = `${w.contextPct}%`;
+  bar.style.width = `${w.contextPct ?? 0}%`;
   bar.style.background = w.contextPct > 50 ? '#facc15' : '#4ade80';
   el.classList.toggle('dead', w.status === 'done' || w.status === 'killed' || w.status === 'error');
 
@@ -352,9 +352,9 @@ function tileInfoText(name) {
   if (!w) return name;
   return [
     w.name,
-    `${w.label} ${w.mult.toFixed(1)}x gen${w.generation}`,
-    `$${w.cost.toFixed(2)}`,
-    `ctx ${w.contextPct}%`,
+    `${w.label}${w.mult == null ? '' : ' ' + w.mult.toFixed(1) + 'x'} gen${w.generation}`,
+    w.spendLabel,
+    `ctx ${w.contextPct == null ? 'unavailable' : w.contextPct + '%'}`,
     w.burn > 0 ? `$${w.burn.toFixed(2)}/min` : null,
     w.stalled && w.status === 'running' ? 'stalled' : w.status,
     (w.sessions ?? []).at(-1)?.slice(0, 8),

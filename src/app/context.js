@@ -3,9 +3,11 @@
 // helpers nearly every module needs.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addWeeklySpend } from '../util/weekly.js';
+import { readWeeklySpend, recordWeeklySpend } from '../util/weekly.js';
 import { writeManifest } from '../manifest.js';
 import { writeGuards } from '../util/guards.js';
+import { runSessions, spendStatus } from '../util/spend.js';
+import { getProvider } from '../providers/index.js';
 
 export const state = {};
 export const ctx = {};
@@ -13,6 +15,7 @@ export const ctx = {};
 // cli: parsed flags. The rest is what startup resolved: which run, its budget
 // (a resumed run's saved one unless --budget was given), start screen or not.
 export function initContext(cli, { runId, runDir, budget, startIdle, entry, provider = 'claude' }) {
+  const weekly = readWeeklySpend();
   Object.assign(state, {
     cwd: cli.cwd, runDir, provider,
     permMode: cli.permMode,
@@ -26,7 +29,9 @@ export function initContext(cli, { runId, runDir, budget, startIdle, entry, prov
     perWorkerBudget: budget / 2,
     recycleAtPct: cli.recycleAt,
     done: false,
-    weekUsd: 0,
+    weekUsd: weekly.usd,
+    weekIncomplete: !!weekly.incomplete,
+    planUsage: null,
     layout: null,
     shellLog: [],        // chronological Bash commands + output across all sessions
     pendingPlan: null,   // last @@PLAN from the orchestrator, awaiting user approval
@@ -68,10 +73,25 @@ export function prepareRunDir() {
   ctx.guardsFile = state.provider === 'claude' ? writeGuards(state.runDir) : undefined;
 }
 
-export const totalCost = () =>
-  state.workers.reduce((s, w) => s + w.cost, 0) +
-  state.retired.reduce((s, r) => s + (r.cost ?? 0), 0) +
-  (state.orchestrator?.cost ?? 0);
+export const totalCost = () => spendStatus(runSessions(state)).cost;
+
+export function checkOpenAiTurn(w, model, budget = state.budget) {
+  if (state.provider !== 'openai' || !Number.isFinite(budget)) return;
+  const modelError = getProvider(state.provider).modelBudgetError(model, budget);
+  if (modelError) return modelError;
+  if (runSessions(state).some(s => s.meteringGap))
+    return 'New Codex turns paused because run usage is incomplete. Set /budget unlimited to continue.';
+  if (totalCost() >= budget) return 'Global Codex estimate cap reached. Raise the budget to continue.';
+  if (w && w !== state.orchestrator && w.cost >= budget / 2)
+    return 'Worker Codex estimate cap reached. Raise the budget to continue.';
+}
+
+export function restoreSpend(w, record) {
+  w.cost = record.cost ?? 0;
+  w.usageCheckpoint = record.usageCheckpoint;
+  w.meteringGap = record.meteringGap ??
+    (record.meteringPending ? 'A prior Codex turn ended without a confirmed usage boundary.' : undefined);
+}
 
 // 'orch' or a worker's name -> that session
 export const sessionByName = name => (name === 'orch' ? state.orchestrator : state.workers.find(x => x.name === name));
@@ -83,9 +103,11 @@ export function sysToOrch(text) {
 
 // weekly usage tally (API-equivalent $, persisted across runs: util/weekly.js)
 function bumpWeekly(total) {
-  const delta = total - ctx.weeklyCounted;
+  const incomplete = runSessions(state).some(s => s.meteringGap);
+  const weekly = recordWeeklySpend(state.runDir, total, ctx.weeklyCounted, incomplete);
   ctx.weeklyCounted = total;
-  state.weekUsd = addWeeklySpend(delta);
+  state.weekUsd = weekly.usd;
+  state.weekIncomplete = !!weekly.incomplete;
 }
 
 export function saveManifest() {

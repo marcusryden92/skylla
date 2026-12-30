@@ -5,7 +5,7 @@ import { Worker } from '../worker.js';
 import { ORCHESTRATOR_PROMPT, MODEL_ALIASES, parseDirectives } from '../orchestrator.js';
 import { ORCH_LADDER, modelAlias } from '../util/models.js';
 import { buildReport } from '../util/report.js';
-import { state, ctx, rerender, saveManifest, sysToOrch, totalCost } from './context.js';
+import { state, ctx, rerender, saveManifest, sysToOrch, checkOpenAiTurn } from './context.js';
 import { applyRateLimit } from './monitors.js';
 import { spawnWorker, killWorker, recordShell } from './workers.js';
 
@@ -79,7 +79,7 @@ export const orchSysPrompt = model => ORCHESTRATOR_PROMPT
 // run report card: receipts for what each worker cost vs delivered
 function writeReport(summary) {
   const file = join(state.runDir, 'report.md');
-  writeFileSync(file, buildReport({ runId: ctx.runId, state, total: totalCost(), summary }));
+  writeFileSync(file, buildReport({ runId: ctx.runId, state, summary }));
   state.orchestrator?.pushLine(`[skylla] report written: ${file}`);
 }
 
@@ -154,15 +154,19 @@ export function buildOrchestrator(model) {
     permissionMode: state.permMode,
     direct: ctx.cli.directMode,
     hostsDir: join(state.runDir, 'hosts'),
+    getBudget: () => state.budget,
+    checkTurn: checkOpenAiTurn,
     // delegation must go through @@SPAWN so workers are real, visible, budgeted
     // sessions - built-in subagents would hide inside the orchestrator's session
     disallowedTools: ['Agent', 'Task'],
   });
   o.on('opening', saveManifest);
+  o.on('metering', saveManifest);
+  o.on('exit', () => { if (o.provider === 'openai') saveManifest(); });
   o.on('firstInput', saveManifest);
   o.on('ready', (_, { resume }) => { if (!resume) saveManifest(); });
   o.on('update', rerender);
-  o.on('ratelimit', info => applyRateLimit(info, o.model));
+  o.on('ratelimit', info => applyRateLimit(info, o));
   recordShell(o);
   o.on('text', text => {
     appendFileSync(join(orchRunDir, 'orch.log'), text + '\n---\n');
@@ -173,7 +177,7 @@ export function buildOrchestrator(model) {
     saveManifest();
     if (result.compact || o.pendingCompact != null) return;
     // code-side escalation trigger: context pressure the model can't be trusted to notice
-    if (o.contextPct >= Math.max(state.recycleAtPct, o.snoozeUntilPct ?? 0) && !o.escalating)
+    if (o.contextPct != null && o.contextPct >= Math.max(state.recycleAtPct, o.snoozeUntilPct ?? 0) && !o.escalating)
       escalateOrch(`context at ${o.contextPct}%`, modelAlias(o.model) ?? currentOrchModel(), { assess: true });
   });
   state.orchestrator = o;

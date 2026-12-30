@@ -3,7 +3,8 @@ import { PERM_MODES } from '../util/args.js';
 import { parseBudget, fmtBudget } from '../util/budget.js';
 import { modelAlias } from '../util/models.js';
 import { looksLikeHandoff } from '../util/handoff.js';
-import { state, ctx, rerender, saveManifest, sysToOrch, totalCost } from './context.js';
+import { state, ctx, rerender, saveManifest, sysToOrch } from './context.js';
+import { formatSpend, runSessions, spendStatus } from '../util/spend.js';
 import { requestHandoff, killWorker } from './workers.js';
 import { currentOrchModel, escalateOrch, cancelHandoff } from './orch.js';
 import { setBudget, setPermMode, swapModel } from './settings.js';
@@ -83,7 +84,7 @@ export function handleUserInput(text, requestId) {
   const bm = text.match(/^\/budget(?:\s+(\+)?(\d+(?:\.\d+)?|\S+(?: limit)?))?\s*$/i);
   if (bm) {
     if (!bm[2]) {
-      state.orchestrator?.pushLine(`[skylla] budget ${fmtBudget(state.budget)}, spent ${totalCost().toFixed(2)}eq. Use /budget 30, /budget +10 or /budget unlimited`);
+      state.orchestrator?.pushLine(`[skylla] budget ${fmtBudget(state.budget)}, spent ${formatSpend(spendStatus(runSessions(state)), state.provider)}. Use /budget 30, /budget +10 or /budget unlimited`);
       return rerender();
     }
     const n = parseBudget(bm[2]);
@@ -135,7 +136,7 @@ export function handleUserInput(text, requestId) {
     return;
   }
   if (/^\/status\s*$/.test(text)) {
-    target.pushLine(`[skylla] ${target.name}: ${target.model} · gen ${target.generation} · ctx ${target.contextPct}% · $${target.cost.toFixed(2)} · ${target.status} · session ${target.sessionIds.at(-1)?.slice(0, 8) ?? '-'}`);
+    target.pushLine(`[skylla] ${target.name}: ${target.model} · gen ${target.generation} · ctx ${target.contextPct == null ? 'unavailable' : target.contextPct + '%'} · ${formatSpend(spendStatus([target]), target.provider)} · ${target.status} · session ${target.sessionIds.at(-1)?.slice(0, 8) ?? '-'}`);
     return rerender();
   }
   const compact = text.match(/^\/compact(?:\s+([\s\S]+))?$/i);

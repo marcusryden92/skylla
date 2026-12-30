@@ -2,6 +2,8 @@
 // session trimmed to what a panel shows.
 import { resolvePricing, multiplier } from '../pricing.js';
 import { askQuestions, summarizeInput } from './stream.js';
+import { formatSpend, runSessions, spendStatus } from './spend.js';
+import { estimateSource } from '../providers/openai/usage.js';
 
 // the pending prompt, as readable text (the command, path, url...) rather than a JSON
 // dump; a question carries its options so the tile can render buttons
@@ -24,6 +26,7 @@ export function serializeWorker(w) {
     status: w.status,
     stalled: !!w.stallFlagged,
     cost: w.cost,
+    spendLabel: formatSpend(spendStatus([w]), w.provider),
     contextPct: w.contextPct,
     burn: w.burnPerMin,
     generation: w.generation,
@@ -31,20 +34,25 @@ export function serializeWorker(w) {
     effort: w.effort ?? null,
     perm: w.permRequests?.[0] ? serializePerm(w.permRequests[0], w.permRequests.length - 1, w.cwd) : null,
     lines: w.progress ? [...w.lines.slice(-299), w.progress.text] : w.lines.slice(-300),
-    label: resolvePricing(w.model)?.label ?? w.model ?? '?',
-    mult: multiplier(w.model),
+    label: (w.provider !== 'openai' ? resolvePricing(w.model)?.label : null) ?? w.model ?? '?',
+    mult: w.provider === 'openai' ? null : multiplier(w.model),
     mode: w.effectiveMode ?? null,
     wantMode: w.permissionMode ?? null,
   };
 }
 
 export function snapshot(state) {
+  const spend = spendStatus(runSessions(state));
   return {
     provider: state.provider ?? 'claude',
     orchestrator: serializeWorker(state.orchestrator),
     workers: state.workers.map(serializeWorker),
     budget: Number.isFinite(state.budget) ? state.budget : null, // null = unlimited
     weekUsd: state.weekUsd,
+    weekIncomplete: !!state.weekIncomplete,
+    totalCost: spend.cost,
+    spendLabel: formatSpend(spend, state.provider),
+    estimateSource: state.provider === 'openai' ? estimateSource : null,
     done: state.done,
     maxWorkers: state.maxWorkers,
     cwd: state.cwd,

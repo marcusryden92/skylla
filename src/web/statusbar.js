@@ -9,6 +9,13 @@ export function renderPlanUsage(pu) {
   const wrap = document.getElementById('s-plan-wrap');
   const el = document.getElementById('s-plan');
   wrap.hidden = false;
+  if (pu?.provider === 'openai') {
+    el.textContent = pu.windows.map(w => `${w.minutes == null ? 'quota' : w.minutes + 'm'} ${w.percent}%`).join(' · ') || 'unavailable';
+    wrap.title = 'ChatGPT quota usage';
+    el.style.color = '';
+    el.style.opacity = '';
+    return;
+  }
   if (!pu || (pu.session == null && pu.weekly == null && !(pu.scoped ?? []).length)) {
     el.textContent = '—';
     el.style.color = '';
@@ -41,7 +48,7 @@ export function renderPlanUsage(pu) {
 // click the cap to raise/lower the run budget
 document.getElementById('s-cap-wrap').addEventListener('click', () => {
   const cur = lastState ? (lastState.budget ?? 'unlimited') : 0;
-  const v = prompt('Run budget cap (eq), or "unlimited". Spent so far: ' + (document.getElementById('s-run')?.textContent ?? '?') + 'eq', String(cur));
+  const v = prompt('Run budget cap (eq), or "unlimited". Spent so far: ' + (document.getElementById('s-run')?.textContent ?? '?'), String(cur));
   if (v == null) return;
   const n = parseLauncherBudget(v);
   if (n == null) return alert('Not a number: ' + v);

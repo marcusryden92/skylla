@@ -8,10 +8,10 @@ const prevNote = { done: false, budget: false, states: {} };
 export function notifyTransitions(s, totalCost) {
   if (typeof Notification === 'undefined') return;
   const fire = (t, b) => { if (!document.hasFocus()) try { new Notification(t, { body: b }); } catch { /* no perms */ } };
-  if (s.done && !prevNote.done) fire('skylla: run complete', `total ${totalCost.toFixed(2)}eq`);
+  if (s.done && !prevNote.done) fire('skylla: run complete', `total ${s.spendLabel}`);
   prevNote.done = s.done;
   const nearBudget = s.budget != null && totalCost > s.budget * 0.8;
-  if (nearBudget && !prevNote.budget) fire('skylla: near budget', `${totalCost.toFixed(2)} of ${s.budget}eq`);
+  if (nearBudget && !prevNote.budget) fire('skylla: near budget', `${s.spendLabel} of ${s.budget}eq`);
   prevNote.budget = nearBudget;
   if (s.pendingPlan && !s.planApproved && prevNote.plan !== JSON.stringify(s.pendingPlan)) {
     fire('skylla: plan awaiting approval', s.pendingPlan.summary ?? '');

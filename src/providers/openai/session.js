@@ -3,6 +3,7 @@ import { CodexApprovals } from './approvals.js';
 import { checkConfig, modes, policyFor, verifyPolicy } from './policy.js';
 import { CodexClient } from './client.js';
 import { resolveCodexCommand } from './command.js';
+import { meterUsage, modelBudgetError, quotaWindows } from './usage.js';
 
 // Public launch waits for metering and recovery.
 export class CodexSession extends EventEmitter {
@@ -34,6 +35,8 @@ export class CodexSession extends EventEmitter {
     const chosen = model && model !== 'auto'
       ? this.models.find(m => m.id === model) : this.models.find(m => m.isDefault);
     if (!chosen) throw new Error('Codex model unavailable. Choose a model available to this ChatGPT account.');
+    const budgetError = modelBudgetError(chosen.id, this.options.getBudget?.());
+    if (budgetError) throw new Error(budgetError);
     if (effort && !chosen.efforts.includes(effort)) throw new Error('Unsupported Codex reasoning effort');
     const started = await this.client.request('thread/start', {
       model: chosen.id, modelProvider: 'openai', cwd,
@@ -49,6 +52,10 @@ export class CodexSession extends EventEmitter {
     this.model = started.model;
     this.effectiveMode = mode;
     this.emit('ready', this.threadId);
+  }
+
+  async readRateLimits() {
+    return quotaWindows(await this.client.request('account/rateLimits/read'));
   }
 
   get permRequests() { return this.approvals.queue; }
@@ -76,9 +83,15 @@ export class CodexSession extends EventEmitter {
   async pump() {
     if (this.turn || !this.queue.length || this.stopping) return;
     const { text, compact = false } = this.queue.shift();
+    const blocked = this.options.checkTurn?.(this.model);
+    if (blocked) {
+      this.queue = [];
+      this.emit('blocked', blocked);
+      return;
+    }
     const turn = this.turn = { compact, items: new Set(), output: new Map(), early: [], bytes: 0 };
-    this.emit('running');
     try {
+      this.emit('running');
       if (compact) {
         // The RPC only acknowledges submission. turn/started supplies the native turn ID.
         await this.client.request('thread/compact/start', { threadId: this.threadId });
@@ -113,6 +126,8 @@ export class CodexSession extends EventEmitter {
   notify(message) {
     const { method, params: p } = message;
     if (this.stopping) return;
+    if (message.id == null && method === 'account/rateLimits/updated')
+      return this.emit('ratelimit', quotaWindows(p));
     const turn = this.turn;
     if (message.id != null && (!turn || turn.id || turn.compact || p?.threadId !== this.threadId))
       return this.approvals.request(message);
@@ -136,7 +151,18 @@ export class CodexSession extends EventEmitter {
     if (method === 'serverRequest/resolved') return this.approvals.resolve(p.requestId);
     if ((method === 'turn/completed' ? p.turn?.id : p.turnId) !== turn.id) return;
     this.emit('activity');
-    if (method === 'item/agentMessage/delta' && !turn.items.has(p.itemId)) {
+    if (method === 'thread/tokenUsage/updated') {
+      const update = meterUsage(this.tokenCheckpoint, p.tokenUsage, turn.rerouted ? null : this.model);
+      if (update.error) this.emit('meteringGap', update.error);
+      else {
+        this.tokenCheckpoint = update.total;
+        turn.metered ||= update.advanced;
+        this.emit('usage', { ...update, threadId: this.threadId, turnId: turn.id });
+      }
+    } else if (method === 'model/rerouted') {
+      turn.rerouted = true;
+      this.emit('meteringGap', 'Codex rerouted the turn to another model');
+    } else if (method === 'item/agentMessage/delta' && !turn.items.has(p.itemId)) {
       this.emit('progress', { id: p.itemId, delta: p.delta });
     } else if (method === 'item/commandExecution/outputDelta' && !turn.items.has(p.itemId)) {
       turn.output.set(p.itemId, ((turn.output.get(p.itemId) ?? '') + p.delta).slice(-8192));
@@ -147,6 +173,11 @@ export class CodexSession extends EventEmitter {
       if (!Array.isArray(p.turn.items)) return this.fail(new Error('Malformed Codex turn completion'));
       for (const item of p.turn.items) this.item(turn, item);
       const status = turn.cancel ? 'interrupted' : p.turn.status;
+      if (!turn.metered) {
+        this.emit('context', null);
+        this.emit('meteringGap', 'Codex finished a turn without new token counts');
+      }
+      this.emit('meteredBoundary');
       if (status === 'completed' && turn.compacted) this.emit('compacted');
       if (status === 'completed' && turn.compact && !turn.compacted) this.emit('line', '[skylla] Codex did not confirm compaction');
       if (status === 'completed' && turn.final && !turn.compact) this.emit('text', turn.final);
@@ -199,5 +230,6 @@ export const openai = {
   id: 'openai', label: 'OpenAI · Codex',
   available: () => !!resolveCodexCommand(), modes,
   capabilities: { attach: false, resume: false, model: false, mode: false, effort: false },
+  modelBudgetError,
   createSession: options => new CodexSession(options),
 };

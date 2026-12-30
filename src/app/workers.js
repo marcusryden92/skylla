@@ -5,7 +5,8 @@ import { Worker, COLORS } from '../worker.js';
 import { WORKER_PROMPT, MODEL_ALIASES } from '../orchestrator.js';
 import { governedModel } from '../util/models.js';
 import { addWorktree } from '../util/git.js';
-import { state, ctx, rerender, saveManifest, sysToOrch, totalCost } from './context.js';
+import { state, ctx, rerender, saveManifest, sysToOrch, totalCost, checkOpenAiTurn } from './context.js';
+import { formatSpend, spendStatus } from '../util/spend.js';
 import { applyRateLimit } from './monitors.js';
 
 // a worker session with this run's defaults (guards, permission mode, transport)
@@ -16,6 +17,8 @@ export const newWorker = opts => new Worker({
   permissionMode: state.permMode,
   direct: ctx.cli.directMode,
   hostsDir: join(state.runDir, 'hosts'),
+  getBudget: () => state.budget,
+  checkTurn: checkOpenAiTurn,
   ...opts,
 });
 
@@ -32,6 +35,11 @@ export function spawnWorker({ name, model, prompt, worktree }) {
     return sysToOrch(`SPAWN rejected: worker cap (${state.maxWorkers}) reached.`);
   if (totalCost() >= state.budget)
     return sysToOrch(`SPAWN rejected: global budget $${state.budget} exhausted.`);
+  const blocked = checkOpenAiTurn(null, model);
+  if (blocked) {
+    state.orchestrator?.pushLine('[skylla] SPAWN rejected: ' + blocked);
+    return rerender();
+  }
 
   // advisory only: the orchestrator weighs the meters and decides; the harness
   // doesn't silently override its model choice (the human can still /model)
@@ -68,10 +76,11 @@ export function recordShell(w) {
 }
 
 export function wireWorker(w) {
+  w.on('metering', saveManifest);
   w.on('opening', saveManifest);
   w.on('firstInput', saveManifest);
   w.on('ready', (_, { resume }) => { if (!resume) saveManifest(); });
-  w.on('ratelimit', info => applyRateLimit(info, w.model));
+  w.on('ratelimit', info => applyRateLimit(info, w));
   w.on('update', rerender);
   recordShell(w);
   w.on('text', text => {
@@ -83,20 +92,20 @@ export function wireWorker(w) {
     if (text.includes('===TASK_DONE===')) {
       if (w.recyclePending) return requestHandoff(w);
       w.lastReport = text.replace('===TASK_DONE===', '').trim().slice(-1500);
-      state.orchestrator?.send(`[${w.name} report] done (cost $${w.cost.toFixed(2)}):\n${w.lastReport}\n\n[system] ${w.name} is still alive. Once you accept this result and have no follow-up for it, @@KILL it.`);
+      state.orchestrator?.send(`[${w.name} report] done (cost ${formatSpend(spendStatus([w]), w.provider)}):\n${w.lastReport}\n\n[system] ${w.name} is still alive. Once you accept this result and have no follow-up for it, @@KILL it.`);
     }
   });
   w.on('result', result => {
     saveManifest();
     // budget + context guardrails, checked at turn boundaries
-    if (w.cost > state.perWorkerBudget) {
+    if (w.provider === 'claude' && w.cost > state.perWorkerBudget) {
       sysToOrch(`${w.name} exceeded per-worker budget ($${w.cost.toFixed(2)}). It was paused; decide: @@SEND to continue deliberately, or @@KILL.`);
     }
-    if (!result.compact && w.pendingCompact == null && w.contextPct >= state.recycleAtPct && !w.recyclePending) {
+    if (!result.compact && w.pendingCompact == null && w.contextPct != null && w.contextPct >= state.recycleAtPct && !w.recyclePending) {
       w.recyclePending = true; // recycled at next ===TASK_DONE===, not mid-flight
       w.pushLine(`[skylla] ctx ${w.contextPct}% - recycle pending at next task boundary`);
     }
-    if (totalCost() >= state.budget) {
+    if (w.provider === 'claude' && totalCost() >= state.budget) {
       sysToOrch(`GLOBAL BUDGET $${state.budget} REACHED. No new spawns possible. Wrap up with @@DONE.`);
     }
   });

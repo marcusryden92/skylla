@@ -8,7 +8,8 @@ import { listRuns, newRunId } from '../runs.js';
 import { parseBudget } from '../util/budget.js';
 import { ORCH_LADDER, modelAlias } from '../util/models.js';
 import { pidAlive, readJson } from '../util/sys.js';
-import { state, ctx, rerender, loadLayout, prepareRunDir, totalCost } from './context.js';
+import { state, ctx, rerender, loadLayout, prepareRunDir, totalCost, restoreSpend } from './context.js';
+import { startMonitors } from './monitors.js';
 import { newWorker, wireWorker } from './workers.js';
 import { currentOrchModel, buildOrchestrator, startOrchestrator } from './orch.js';
 
@@ -66,6 +67,7 @@ export function startFromLauncher({ dir, model, effort, mode, budget: pickBudget
     ctx.task = firstTask?.trim() || null;
     startOrchestrator(effort);
   }
+  startMonitors();
   rerender();
   return { ok: true };
 }
@@ -96,7 +98,7 @@ export function resumeRun(m, { keepMode = false } = {}) {
     const w = newWorker({ name: mw.name, model: mw.model, cwd: mw.cwd ?? state.cwd, color: mw.color });
     w.effort = mw.effort;
     w.cleared = !!mw.cleared;
-    w.cost = mw.cost ?? 0;
+    restoreSpend(w, mw);
     w.generation = mw.generation ?? 1;
     w.sessionIds = mw.sessions ?? [];
     wireWorker(w);
@@ -112,7 +114,7 @@ export function resumeRun(m, { keepMode = false } = {}) {
     catch (e) { w.status = 'error'; w.pushLine(`[skylla] resume failed: ${e.message}`); }
   }
   const o = buildOrchestrator(m.orchestrator?.model ?? (MODEL_ALIASES[currentOrchModel()] ?? currentOrchModel()));
-  o.cost = m.orchestrator?.cost ?? 0;
+  restoreSpend(o, m.orchestrator);
   o.sessionIds = m.orchestrator?.sessions ?? [];
   o.effort = m.orchestrator?.effort;
   o.cleared = !!m.orchestrator?.cleared;

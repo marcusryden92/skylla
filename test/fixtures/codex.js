@@ -9,6 +9,7 @@ for (const name of disabled) assert.equal(process.argv[process.argv.indexOf(name
 const threadId = 'thread-123';
 const write = obj => console.log(JSON.stringify(obj));
 let stage = 0, number = 0, active;
+let total = 0;
 const notify = (method, params) => write({ method, params: { threadId, turnId: active, ...params } });
 const complete = (status, items = []) => {
   const turn = { id: active, status, items };
@@ -40,7 +41,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (!params.cursor) reply({ data: [{ model: 'hidden', hidden: true }], nextCursor: 'more' });
     else {
       assert.equal(params.cursor, 'more');
-      reply({ data: [{ model: 'Model-A', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] });
+      reply({ data: ['Model-A', 'gpt-6.3-astra', 'gpt-6-luna'].map(model => ({
+        model, isDefault: model === 'Model-A', supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
+      })) });
     }
   } else if (method === 'configRequirements/read') {
     reply({ requirements: scenario === 'managed' ? { allowedSandboxModes: ['read-only'] } : null });
@@ -50,7 +53,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.threadId, threadId);
     reply({ data: disabled.map(name => ({ name, enabled: scenario === name })) });
   } else if (method === 'thread/start') {
-    assert.equal(params.model, 'Model-A');
+    assert.ok(['Model-A', 'gpt-6.3-astra', 'gpt-6-luna'].includes(params.model));
     assert.equal(params.cwd, process.cwd());
     assert.equal(params.developerInstructions, 'test role');
     assert.equal(params.sandbox, 'read-only');
@@ -64,6 +67,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       isolatedDynamicTools: scenario !== 'native',
       sandbox: { type: scenario === 'unsafe' ? 'dangerFullAccess' : 'readOnly', networkAccess: false },
       approvalPolicy: params.approvalPolicy, approvalsReviewer: params.approvalsReviewer });
+  } else if (method === 'account/rateLimits/read') {
+    reply({ rateLimits: { primary: { usedPercent: 33, windowDurationMins: 300, resetsAt: 123 }, credits: 'PRIVATE_VALUE' } });
   } else if (method === 'thread/compact/start') {
     assert.equal(params.threadId, threadId);
     active = 'manual-compact';
@@ -85,6 +90,14 @@ for await (const line of createInterface({ input: process.stdin })) {
     process.stdout.write(buf.subarray(split));
     reply({ turn: { id: active, status: 'inProgress', items: [] } });
     notify('item/completed', { threadId: 'other', item: final });
+    if (text.startsWith('metered')) {
+      const tokens = n => ({ inputTokens: 2000 * n, cachedInputTokens: 500 * n, cacheWriteInputTokens: 250 * n,
+        outputTokens: 1000 * n, reasoningOutputTokens: 700 * n, totalTokens: 3000 * n });
+      const tokenUsage = { last: tokens(1), total: tokens(++total), modelContextWindow: 12_000 };
+      notify('thread/tokenUsage/updated', { threadId: 'other', tokenUsage: { ...tokenUsage, total: tokens(100) } });
+      notify('thread/tokenUsage/updated', { tokenUsage });
+      notify('thread/tokenUsage/updated', { tokenUsage });
+    }
     if (text === 'hold') continue;
     if (text === 'fail') { item({ ...final, text: '@@SPAWN {}' }); complete('failed'); continue; }
     if (text === 'unknown') { item({ ...final, phase: null, text: '@@SPAWN {}' }); complete('completed'); continue; }

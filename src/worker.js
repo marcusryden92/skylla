@@ -11,9 +11,11 @@ let nextWorkerNum = 1;
 export class Worker extends EventEmitter {
 
   constructor({ name, model, effort, cwd, color, systemPrompt, permissionMode, settingsFile, disallowedTools,
-                direct, hostsDir, provider = 'claude' }) {
+                direct, hostsDir, provider = 'claude', getBudget, checkTurn }) {
     super();
     this.provider = provider;
+    this.getBudget = getBudget;
+    this.checkTurn = checkTurn;
     this.adapter = getProvider(provider);
     this.direct = !!direct;
     this.hostsDir = hostsDir ?? join(tmpdir(), 'skylla-hosts');
@@ -49,8 +51,8 @@ export class Worker extends EventEmitter {
   get hostPid() { return this.session?.hostPid; }
   get permRequests() { return this.session?.permRequests ?? []; }
   get contextPct() {
-    const limit = this.adapter.contextLimitFor?.(this.model);
-    return limit ? Math.min(100, Math.round(this.contextTokens / limit * 100)) : null;
+    const limit = this.contextLimit ?? this.adapter.contextLimitFor?.(this.model);
+    return limit && this.contextTokens != null ? Math.min(100, Math.round(this.contextTokens / limit * 100)) : null;
   }
 
   get burnPerMin() {
@@ -77,10 +79,15 @@ export class Worker extends EventEmitter {
       generation: this.generation + (resume ? 0 : 1),
       direct: this.direct, hostsDir: this.hostsDir, settingsFile: this.settingsFile,
       disallowedTools: this.disallowedTools,
+      getBudget: this.getBudget, checkTurn: model => this.checkTurn?.(this, model),
     });
     this.status = 'running';
     this.startedAt = this.lastActivity = meta?.startedAt ?? Date.now();
     this.generationCost = 0;
+    if (this.provider === 'openai') {
+      this.contextTokens = null;
+      this.contextLimit = null;
+    }
     this.effectiveMode = null;
     this.ready = false;
     this.opening = !resume;
@@ -103,6 +110,10 @@ export class Worker extends EventEmitter {
         this.pushLine('[skylla] session exited before initialization');
       }
       this.session = null;
+      if (this.meteringPending) {
+        this.meteringGap ??= 'A Codex turn ended without a confirmed usage boundary.';
+        this.meteringPending = false;
+      }
       this.progress = null;
       this.ready = false;
       if (this.status === 'running') this.status = event.code === 0 ? 'done' : 'error';
@@ -149,11 +160,43 @@ export class Worker extends EventEmitter {
       this.snoozeUntilPct = 0;
       this.pushLine('[skylla] context compacted · same session');
     });
-    listen('usage', ({ costDelta }) => {
-      this.cost += costDelta;
-      this.generationCost += costDelta;
+    const gap = reason => {
+      if (this.meteringGap) return;
+      this.meteringGap = reason;
+      this.pushLine('[skylla] usage incomplete: ' + reason);
+      this.emit('metering');
+    };
+    listen('meteringGap', gap);
+    listen('meteredBoundary', () => {
+      this.meteringPending = false;
+      this.emit('metering');
     });
-    listen('running', () => { this.status = 'running'; this.emit('update'); });
+    listen('usage', ({ costDelta, total, threadId, turnId, contextTokens, contextLimit }) => {
+      this.cost += costDelta ?? 0;
+      this.generationCost += costDelta ?? 0;
+      if (threadId) {
+        this.usageCheckpoint = { threadId, turnId, model: this.model, total };
+        this.contextTokens = contextTokens;
+        this.contextLimit = contextLimit;
+        if (costDelta == null) gap('Codex usage has no verified API-equivalent rate.');
+        else this.emit('metering');
+        this.emit('update');
+      }
+    });
+    listen('running', () => {
+      this.status = 'running';
+      if (this.provider === 'openai') {
+        this.meteringPending = true;
+        this.emit('metering');
+      }
+      this.emit('update');
+    });
+    listen('blocked', reason => {
+      this.status = 'idle';
+      this.compacting = false;
+      this.pushLine('[skylla] ' + reason);
+      this.emit('update');
+    });
     listen('progress', fragment => {
       const previous = fragment && this.progress?.id === fragment.id ? this.progress.text : '';
       this.progress = fragment ? { id: fragment.id, text: (previous + fragment.delta).slice(-4096) } : null;

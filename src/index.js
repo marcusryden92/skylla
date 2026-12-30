@@ -61,8 +61,7 @@ if (cli.useTui) {
   await startDashboard();
 }
 setInterval(rerender, 1000).unref();
-startMonitors();
-
 if (manifest) resumeRun(manifest);
 else if (!startIdle) startOrchestrator();
+startMonitors();
 // else: start screen - the UI calls startFromLauncher()

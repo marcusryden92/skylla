@@ -85,11 +85,12 @@ export function render(s) {
 
   renderPlan(s);
   const running = s.workers.filter(w => w.status === 'running').length;
-  const totalCost = s.workers.reduce((a, w) => a + w.cost, 0) + (s.orchestrator?.cost ?? 0);
+  const totalCost = s.totalCost;
   notifyTransitions(s, totalCost);
   const totalBurn = s.workers.reduce((a, w) => a + w.burn, 0) + (s.orchestrator?.burn ?? 0);
-  document.getElementById('s-run').textContent = totalCost.toFixed(2);
-  document.getElementById('s-week').textContent = (s.weekUsd ?? 0).toFixed(2);
+  document.getElementById('s-run').textContent = s.spendLabel;
+  document.getElementById('s-week').textContent = s.weekIncomplete && !s.weekUsd
+    ? 'unavailable' : `${s.weekIncomplete ? '≥' : ''}$${(s.weekUsd ?? 0).toFixed(2)}eq`;
   document.getElementById('s-burn').textContent = totalBurn.toFixed(2);
   document.getElementById('s-workers').textContent = `${running}/${s.workers.length}`;
   document.getElementById('s-cap').textContent = s.budget == null ? '∞' : s.budget.toFixed(0);
